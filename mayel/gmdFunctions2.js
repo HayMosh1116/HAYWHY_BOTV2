@@ -821,6 +821,7 @@ const PrinceViewOnce = (Prince) => {
                     typeof ms.message === "object" && Object.keys(ms.message).length === 0
                 ));
                 if (emptyPlaceholder) {
+                    mediaCache.rememberMessageKey(ms.key.id, ms.key);
                     // WhatsApp delivered a placeholder only. The library puts the decryption
                     // error into messageStubParameters ("Bad MAC", "No session found", ...).
                     const detail = (Array.isArray(ms.messageStubParameters) ? ms.messageStubParameters : [])

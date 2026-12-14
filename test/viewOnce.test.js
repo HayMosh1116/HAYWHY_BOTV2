@@ -96,6 +96,19 @@ test('deduplicates same-chat placeholder resend requests', async () => {
   assert.deepEqual(a, b);
 });
 
+test('preserves the original LID placeholder key for later recovery', async () => {
+  let received;
+  const id = 'LID-KEY-1';
+  mediaCache.rememberMessageKey(id, {
+    remoteJid: '22729554178085@lid', id, participant: 'sender@s.whatsapp.net',
+  });
+  await mediaCache.requestPlaceholderResend({
+    requestPlaceholderResend: async (key) => { received = key; return 'REQ-LID'; },
+  }, { remoteJid: '2349122761580@s.whatsapp.net', id });
+  assert.equal(received.remoteJid, '22729554178085@lid');
+  assert.equal(received.participant, 'sender@s.whatsapp.net');
+});
+
 test('empty placeholder (no media key) is not downloaded and is explained', async () => {
   const before = downloads;
   const r = await mediaCache.prefetch({}, { key: { id: 'P1' }, message: { viewOnceMessageV2: { message: { imageMessage: {} } } } });

@@ -1948,7 +1948,7 @@ async function revealViewOnce(Prince, conText, targets) {
         // Ask the primary phone to resend the placeholder without blocking the
         // command on Prince-baileys' 5s + 15s internal request timeout.
         if (!entry) {
-            const resendKey = {
+            const resendKey = mediaCache.getMessageKey(quotedId) || {
                 remoteJid: ctx.remoteJid || conText.from,
                 id: quotedId,
                 fromMe: false,

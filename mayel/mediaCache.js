@@ -25,6 +25,7 @@ function isPlaceholderDecryptDetail(detail) {
 
 const cache = new Map(); // id -> { buffer, type, media, ts }
 const pending = new Map(); // id -> Promise (dedupe concurrent downloads)
+const messageKeys = new Map(); // id -> original WhatsApp key used for resend recovery
 let totalBytes = 0;
 
 // Short notes about why a message could not be cached ("arrived without a media key",
@@ -38,19 +39,45 @@ function note(id, text) {
 // Ask the primary phone to resend a message that arrived as an empty placeholder.
 // Group requests retain participant; the response arrives as another messages.upsert.
 const resendRequests = new Map();
+function rememberMessageKey(id, key) {
+    if (!id || !key?.remoteJid) return;
+    const existing = messageKeys.get(id);
+    if (existing && Date.now() - existing.ts <= TTL_MS) return;
+    messageKeys.set(id, {
+        key: {
+            remoteJid: key.remoteJid,
+            id,
+            fromMe: Boolean(key.fromMe),
+            ...(key.participant ? { participant: key.participant } : {}),
+            ...(key.participantPn ? { participantPn: key.participantPn } : {}),
+            ...(key.participantAlt ? { participantAlt: key.participantAlt } : {}),
+            ...(key.remoteJidAlt ? { remoteJidAlt: key.remoteJidAlt } : {}),
+        },
+        ts: Date.now(),
+    });
+    if (messageKeys.size > 5000) messageKeys.delete(messageKeys.keys().next().value);
+}
+function getMessageKey(id) {
+    const item = id && messageKeys.get(id);
+    if (!item) return null;
+    if (Date.now() - item.ts > TTL_MS) { messageKeys.delete(id); return null; }
+    return item.key;
+}
 async function requestPlaceholderResend(Prince, key, options = {}) {
     if (typeof Prince?.requestPlaceholderResend !== 'function' || !key?.remoteJid || !key?.id) return { requested: false };
-    const requestKey = key.remoteJid + '|' + key.id;
+    rememberMessageKey(key.id, key);
+    const originalKey = getMessageKey(key.id) || key;
+    const requestKey = originalKey.remoteJid + '|' + key.id;
     if (options.force) resendRequests.delete(requestKey);
     if (resendRequests.has(requestKey)) return resendRequests.get(requestKey);
     const messageKey = {
-        remoteJid: key.remoteJid,
+        remoteJid: originalKey.remoteJid,
         id: key.id,
-        fromMe: Boolean(key.fromMe),
-        ...(key.participant ? { participant: key.participant } : {}),
-        ...(key.participantPn ? { participantPn: key.participantPn } : {}),
-        ...(key.participantAlt ? { participantAlt: key.participantAlt } : {}),
-        ...(key.remoteJidAlt ? { remoteJidAlt: key.remoteJidAlt } : {}),
+        fromMe: Boolean(originalKey.fromMe),
+        ...(originalKey.participant ? { participant: originalKey.participant } : {}),
+        ...(originalKey.participantPn ? { participantPn: originalKey.participantPn } : {}),
+        ...(originalKey.participantAlt ? { participantAlt: originalKey.participantAlt } : {}),
+        ...(originalKey.remoteJidAlt ? { remoteJidAlt: originalKey.remoteJidAlt } : {}),
     };
     const request = Promise.resolve().then(() => Prince.requestPlaceholderResend(messageKey))
         .then((requestId) => requestId === undefined
@@ -284,4 +311,4 @@ function toSendContent(entry, caption) {
     }
 }
 
-module.exports = { prefetch, get, getOrWait, waitFor, requestPlaceholderResend, isResendPending, unwrapMessage, getContextInfo, getText, hasMediaKey, toSendContent, note, getNote, isPlaceholderDecryptDetail, VIEW_ONCE_UNAVAILABLE };
+module.exports = { prefetch, get, getOrWait, waitFor, requestPlaceholderResend, isResendPending, rememberMessageKey, getMessageKey, unwrapMessage, getContextInfo, getText, hasMediaKey, toSendContent, note, getNote, isPlaceholderDecryptDetail, VIEW_ONCE_UNAVAILABLE };
