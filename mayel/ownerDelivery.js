@@ -17,6 +17,8 @@
 
 const SESSION_ERROR = /no sessions?\b|no open session|no session record/i;
 
+const REFUSED = /bad-request|forbidden|not-acceptable|item-not-found|not-authorized/i;
+
 const state = {
   queue: [],
   timer: null,
@@ -24,8 +26,14 @@ const state = {
   current: null, // the latest socket this module is installed on
   lastTotalFailureAt: 0,
   lastWorkingAddress: null,
+  blockedUntil: {}, // address -> time until which WhatsApp's refusal is respected
+  loggedAt: {},     // problem -> last time it was logged (keeps the log readable)
+  backoffMs: 0,
+  nextAttemptAt: 0,
+  hintedAt: 0,
 };
 
+const maskJid = (jid) => { const d = String(jid || '').split('@')[0].split(':')[0].replace(/\D/g, ''); return d ? `***${d.slice(-4)}${String(jid).includes('@lid') ? ' (LID)' : ''}` : 'unknown'; };
 const digitsOf = (jid) => String(jid || '').split('@')[0].split(':')[0].replace(/\D/g, '');
 const serverOf = (jid) => String(jid || '').split('@')[1] || '';
 const unique = (list) => [...new Set(list.filter(Boolean))];
@@ -62,6 +70,8 @@ function installOwnerDelivery(Prince, options = {}) {
   const cooldownMs = options.cooldownMs ?? 60000;
   const maxQueue = options.maxQueue ?? 20;
   const maxAttempts = options.maxAttempts ?? 20;
+  const maxBackoffMs = options.maxBackoffMs ?? 15 * 60000;
+  const blockMs = options.blockMs ?? 30 * 60000;
   const raw = Prince.sendMessage.bind(Prince);
 
   state.current = { Prince, raw, log, warn, library: options.library };
@@ -82,32 +92,46 @@ function installOwnerDelivery(Prince, options = {}) {
     return { ok: false, error: lastError };
   }
 
-  // Fetch fresh encryption keys for these addresses and build the sessions again.
-  async function rebuildSessions(addresses) {
-    const jids = unique(addresses);
-    let rebuilt = false;
-    if (typeof Prince.assertSessions === 'function') {
-      try {
-        await Prince.assertSessions(jids, true);
-        rebuilt = true;
-      } catch (error) {
-        warn(`[OWNER-DM] assertSessions failed: ${error && error.message ? error.message : error}`);
-      }
+  function noteFailure(address, what, error) {
+    const text = String(error && error.message ? error.message : error);
+    const refused = REFUSED.test(text);
+    if (refused) state.blockedUntil[address] = Date.now() + blockMs;
+    const key = `${address}|${what}`;
+    if (!state.loggedAt[key] || Date.now() - state.loggedAt[key] > 10 * 60000) {
+      state.loggedAt[key] = Date.now();
+      warn(`[OWNER-DM] ${what} for ${maskJid(address)} failed: ${text}${refused ? ` (WhatsApp refused; not asking again for ${Math.round(blockMs / 60000)} minutes)` : ''}`);
     }
-    // Direct key fetch, for library builds without assertSessions or when it did not help.
-    try {
-      const library = (state.current && state.current.library) || safeRequire('prince-baileys');
-      if (typeof Prince.query === 'function' && library && typeof library.parseAndInjectE2ESessions === 'function' && Prince.signalRepository) {
-        const node = await Prince.query({
-          tag: 'iq',
-          attrs: { xmlns: 'encrypt', type: 'get', to: '@s.whatsapp.net' },
-          content: [{ tag: 'key', attrs: {}, content: jids.map((jid) => ({ tag: 'user', attrs: { jid } })) }],
-        });
-        await library.parseAndInjectE2ESessions(node, Prince.signalRepository);
-        rebuilt = true;
+  }
+
+  // Fetch fresh encryption keys, ONE address at a time, and build the session again.
+  // An address WhatsApp refused is left alone for a while instead of being asked over and over.
+  async function rebuildSessions(addresses) {
+    const candidates = unique(addresses).filter((a) => !(state.blockedUntil[a] > Date.now()));
+    let rebuilt = false;
+    for (const address of candidates) {
+      if (typeof Prince.assertSessions === 'function') {
+        try {
+          await Prince.assertSessions([address], true);
+          rebuilt = true;
+        } catch (error) {
+          noteFailure(address, 'assertSessions', error);
+          if (state.blockedUntil[address] > Date.now()) continue;
+        }
       }
-    } catch (error) {
-      warn(`[OWNER-DM] direct key fetch failed: ${error && error.message ? error.message : error}`);
+      try {
+        const library = (state.current && state.current.library) || safeRequire('prince-baileys');
+        if (typeof Prince.query === 'function' && library && typeof library.parseAndInjectE2ESessions === 'function' && Prince.signalRepository) {
+          const node = await Prince.query({
+            tag: 'iq',
+            attrs: { xmlns: 'encrypt', type: 'get', to: '@s.whatsapp.net' },
+            content: [{ tag: 'key', attrs: {}, content: [{ tag: 'user', attrs: { jid: address } }] }],
+          });
+          await library.parseAndInjectE2ESessions(node, Prince.signalRepository);
+          rebuilt = true;
+        }
+      } catch (error) {
+        noteFailure(address, 'key fetch', error);
+      }
     }
     return rebuilt;
   }
@@ -118,14 +142,19 @@ function installOwnerDelivery(Prince, options = {}) {
       warn('[OWNER-DM] The waiting list is full; the oldest message to you was dropped.');
     }
     state.queue.push({ jid, content, sendOptions, attempts: 0, queuedAt: Date.now() });
-    log(`[OWNER-DM] No encryption session with your own phone yet. The message is queued and retried every ${Math.round(retryEveryMs / 1000)}s (${state.queue.length} waiting).`);
+    log(`[OWNER-DM] No encryption session with your own phone yet. The message is queued and retried, slower each time (${state.queue.length} waiting).`);
+    if (!state.hintedAt || Date.now() - state.hintedAt > 30 * 60000) {
+      state.hintedAt = Date.now();
+      log('[OWNER-DM] If this keeps happening, WhatsApp is not giving the bot a way to rebuild the session. Pair the bot again (QR) so it gets a fresh session with your phone.');
+    }
+    if (!state.nextAttemptAt) state.nextAttemptAt = Date.now() + retryEveryMs;
     startTimer();
     return undefined;
   }
 
   function startTimer() {
     if (state.timer) return;
-    state.timer = setInterval(() => { processQueue().catch(() => {}); }, retryEveryMs);
+    state.timer = setInterval(() => { processQueue(false).catch(() => {}); }, Math.max(1, Math.min(retryEveryMs, 15000)));
     if (state.timer.unref) state.timer.unref();
   }
 
@@ -133,10 +162,11 @@ function installOwnerDelivery(Prince, options = {}) {
     if (state.timer) { clearInterval(state.timer); state.timer = null; }
   }
 
-  async function processQueue() {
+  async function processQueue(force = false) {
     if (state.processing) return;
     const ctx = state.current;
     if (!ctx || !state.queue.length) { if (!state.queue.length) stopTimer(); return; }
+    if (!force && Date.now() < state.nextAttemptAt) return; // still backing off
     state.processing = true;
     try {
       let rebuiltThisRound = false;
@@ -160,6 +190,8 @@ function installOwnerDelivery(Prince, options = {}) {
         if (outcome.ok) {
           state.queue.shift();
           state.lastTotalFailureAt = 0;
+          state.backoffMs = 0;
+          state.nextAttemptAt = 0;
           ctx.log(`[OWNER-DM] A queued message was delivered (${state.queue.length} still waiting).`);
           continue;
         }
@@ -169,7 +201,10 @@ function installOwnerDelivery(Prince, options = {}) {
           ctx.warn('[OWNER-DM] A message to you could not be delivered after many tries and was dropped.');
           continue;
         }
-        break; // still no session: wait for the next round
+        // still no session: wait longer before the next round (45 s, 90 s, 3 min ... up to 15 min)
+        state.backoffMs = Math.min(Math.max(retryEveryMs, (state.backoffMs || retryEveryMs) * 2), maxBackoffMs);
+        state.nextAttemptAt = Date.now() + state.backoffMs;
+        break;
       }
       if (!state.queue.length) stopTimer();
     } finally {
@@ -206,15 +241,15 @@ function installOwnerDelivery(Prince, options = {}) {
     return enqueue(jid, content, sendOptions);
   };
 
-  Prince.flushOwnerQueue = () => processQueue();
-  Prince.ownerDeliveryStatus = () => ({ queued: state.queue.length, lastTotalFailureAt: state.lastTotalFailureAt });
+  Prince.flushOwnerQueue = () => processQueue(true);
+  Prince.ownerDeliveryStatus = () => ({ queued: state.queue.length, lastTotalFailureAt: state.lastTotalFailureAt, backoffMs: state.backoffMs });
   Prince.__ownerDeliveryInstalled = true;
   return Prince;
 }
 
 function resetOwnerDeliveryForTests() {
   if (state.timer) clearInterval(state.timer);
-  Object.assign(state, { queue: [], timer: null, processing: false, current: null, lastTotalFailureAt: 0, lastWorkingAddress: null });
+  Object.assign(state, { queue: [], timer: null, processing: false, current: null, lastTotalFailureAt: 0, lastWorkingAddress: null, blockedUntil: {}, loggedAt: {}, backoffMs: 0, nextAttemptAt: 0, hintedAt: 0 });
 }
 
 module.exports = { installOwnerDelivery, isOwnJid, ownAddresses, resetOwnerDeliveryForTests, SESSION_ERROR };
