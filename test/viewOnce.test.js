@@ -72,6 +72,30 @@ test('tracks a pending placeholder resend by message id', async () => {
   assert.equal(mediaCache.isResendPending('OTHER'), false);
 });
 
+test('recognizes alternate WhatsApp placeholder/decrypt failure details', () => {
+  for (const detail of [
+    '',
+    'No matching sessions found for message',
+    'No session found',
+    'Bad MAC',
+    'could not decrypt message',
+    'message absent from node',
+  ]) assert.equal(mediaCache.isPlaceholderDecryptDetail(detail), true, detail);
+  assert.equal(mediaCache.isPlaceholderDecryptDetail('ordinary delivery warning'), false);
+});
+
+test('deduplicates same-chat placeholder resend requests', async () => {
+  let calls = 0;
+  const Prince = { requestPlaceholderResend: async () => { calls++; return 'REQ-DEDUPE'; } };
+  const k = { remoteJid: 'dedupe@s.whatsapp.net', id: 'DEDUPE-1' };
+  const [a, b] = await Promise.all([
+    mediaCache.requestPlaceholderResend(Prince, k),
+    mediaCache.requestPlaceholderResend(Prince, k),
+  ]);
+  assert.equal(calls, 1);
+  assert.deepEqual(a, b);
+});
+
 test('empty placeholder (no media key) is not downloaded and is explained', async () => {
   const before = downloads;
   const r = await mediaCache.prefetch({}, { key: { id: 'P1' }, message: { viewOnceMessageV2: { message: { imageMessage: {} } } } });

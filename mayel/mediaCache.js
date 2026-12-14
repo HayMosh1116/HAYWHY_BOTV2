@@ -18,6 +18,11 @@ const VIEW_ONCE_UNAVAILABLE = "⚠️ View-once media unavailable. Keep the link
 
 const MEDIA_TYPES = ["imageMessage", "videoMessage", "audioMessage", "stickerMessage", "documentMessage"];
 
+function isPlaceholderDecryptDetail(detail) {
+    const text = String(detail ?? "").trim();
+    return !text || /(absent from node|no matching sessions?|no sessions?|bad mac|could not decrypt|decrypt)/i.test(text);
+}
+
 const cache = new Map(); // id -> { buffer, type, media, ts }
 const pending = new Map(); // id -> Promise (dedupe concurrent downloads)
 let totalBytes = 0;
@@ -53,7 +58,7 @@ async function requestPlaceholderResend(Prince, key, options = {}) {
             : ({ requested: true, requestId }))
         .catch((error) => ({ requested: false, error }));
     resendRequests.set(requestKey, request);
-    request.finally(() => { const timer = setTimeout(() => resendRequests.delete(requestKey), 30000); timer.unref?.(); });
+    request.finally(() => { const timer = setTimeout(() => resendRequests.delete(requestKey), 30000); timer.unref?.(); }).catch(() => {});
     return request;
 }
 
@@ -279,4 +284,4 @@ function toSendContent(entry, caption) {
     }
 }
 
-module.exports = { prefetch, get, getOrWait, waitFor, requestPlaceholderResend, isResendPending, unwrapMessage, getContextInfo, getText, hasMediaKey, toSendContent, note, getNote, VIEW_ONCE_UNAVAILABLE };
+module.exports = { prefetch, get, getOrWait, waitFor, requestPlaceholderResend, isResendPending, unwrapMessage, getContextInfo, getText, hasMediaKey, toSendContent, note, getNote, isPlaceholderDecryptDetail, VIEW_ONCE_UNAVAILABLE };

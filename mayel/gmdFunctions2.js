@@ -817,7 +817,10 @@ const PrinceViewOnce = (Prince) => {
     Prince.ev.on("messages.upsert", async ({ messages }) => {
         for (const ms of messages || []) {
             try {
-                if (ms?.key?.id && !ms.message) {
+                const emptyPlaceholder = ms?.key?.id && (!ms.message || (
+                    typeof ms.message === "object" && Object.keys(ms.message).length === 0
+                ));
+                if (emptyPlaceholder) {
                     // WhatsApp delivered a placeholder only. The library puts the decryption
                     // error into messageStubParameters ("Bad MAC", "No session found", ...).
                     const detail = (Array.isArray(ms.messageStubParameters) ? ms.messageStubParameters : [])
@@ -826,15 +829,17 @@ const PrinceViewOnce = (Prince) => {
                         ms.key.id,
                         `the message reached the bot but WhatsApp could not decrypt it${detail ? ` (${detail})` : ""}`,
                     );
-                    // Experiment: for a private message that arrived as an empty placeholder
-                    // (typical for view-once), ask the phone to send the real content again.
-                    if (/absent from node/i.test(detail)
+                    // For a private message that arrived as an empty placeholder (typical for
+                    // view-once), ask the phone to send the real content again. Different
+                    // Baileys/WhatsApp versions use different decrypt-failure wording.
+                    if (mediaCache.isPlaceholderDecryptDetail(detail)
                         && ms.key.remoteJid
-                        && !ms.key.remoteJid.endsWith("@g.us")
                         && !ms.key.remoteJid.endsWith("@broadcast")
                         && typeof Prince.requestPlaceholderResend === "function") {
-                        Promise.resolve(Prince.requestPlaceholderResend(ms.key))
-                            .then(() => console.log(`[VIEWONCE] asked the phone to resend ${ms.key.id}`))
+                        mediaCache.requestPlaceholderResend(Prince, ms.key)
+                            .then((result) => {
+                                if (result.requested) console.log(`[VIEWONCE] asked the phone to resend ${ms.key.id}`);
+                            })
                             .catch((e) => console.warn(`[VIEWONCE] resend request failed: ${e?.message || e}`));
                     }
                     if (Date.now() - lastDecryptLogAt > 10000) {

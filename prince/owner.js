@@ -1949,7 +1949,7 @@ async function revealViewOnce(Prince, conText, targets) {
         // command on Prince-baileys' 5s + 15s internal request timeout.
         if (!entry) {
             const resendKey = {
-                remoteJid: conText.from,
+                remoteJid: ctx.remoteJid || conText.from,
                 id: quotedId,
                 fromMe: false,
                 ...(ctx.participant ? { participant: ctx.participant } : {}),
