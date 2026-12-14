@@ -849,6 +849,15 @@ const PrinceViewOnce = (Prince) => {
                     continue;
                 }
                 if (!ms?.message || !ms.key?.id) continue;
+                // A phone resend may reuse the placeholder's stanza ID but arrive as
+                // ordinary media with the view-once wrapper stripped. Cache it before
+                // the view-once-only listener can discard that replacement.
+                if (mediaCache.isResendPending(ms.key.id)) {
+                    const replacement = mediaCache.unwrapMessage(ms.message);
+                    if (replacement.type && mediaCache.hasMediaKey(replacement.media)) {
+                        await mediaCache.prefetch(Prince, ms, { persistViewOnce: true });
+                    }
+                }
                 cacheViewOnce(Prince, ms);
                 if (ms.message.reactionMessage) await handleReaction(Prince, ms);
                 else await handlePlainReveal(Prince, ms);

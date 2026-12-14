@@ -176,7 +176,7 @@ function remember(id, entry) {
  * times: repeated or concurrent calls for the same id reuse the result.
  * Resolves to the cache entry or null. Never throws.
  */
-function prefetch(Prince, ms) {
+function prefetch(Prince, ms, options = {}) {
     try {
         const id = ms?.key?.id;
         if (!id || !ms.message) return Promise.resolve(null);
@@ -217,7 +217,7 @@ function prefetch(Prince, ms) {
                 const entry = { buffer, type, media, ts: Date.now() };
                 notes.delete(id);
                 remember(id, entry);
-                if (viewOnce) {
+                if (viewOnce || options.persistViewOnce) {
                     viewOnceGridFs.save(id, entry).catch((error) => {
                         console.warn(`[VIEW-ONCE] GridFS save failed for ${id}: ${error.message}`);
                     });

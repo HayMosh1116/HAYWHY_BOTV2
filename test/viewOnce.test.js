@@ -103,6 +103,19 @@ test('empty placeholder (no media key) is not downloaded and is explained', asyn
   assert.match(mediaCache.getNote('P1'), /without its media key/);
 });
 
+test('same-ID resend replacement is cached even without a view-once wrapper', async () => {
+  const id = 'RESEND-REPLACEMENT-1';
+  await mediaCache.requestPlaceholderResend({
+    requestPlaceholderResend: async () => 'REQ-REPLACEMENT',
+  }, { remoteJid: 'replacement@s.whatsapp.net', id });
+  const entry = await mediaCache.prefetch({}, {
+    key: { remoteJid: 'replacement@s.whatsapp.net', id },
+    message: { imageMessage: { mediaKey: key(), mimetype: 'image/jpeg' } },
+  }, { persistViewOnce: true });
+  assert.ok(entry);
+  assert.equal(mediaCache.get(id), entry);
+});
+
 // Run the real .vv / .vv2 reveal function from prince/owner.js.
 const src = fs.readFileSync(require.resolve('../prince/owner'), 'utf8');
 const start = src.indexOf('async function revealViewOnce(');
