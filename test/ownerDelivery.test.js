@@ -48,9 +48,10 @@ test('sessions are rebuilt with assertSessions, then the send works', async () =
   }));
   const r = await s.sendMessage(PN, { text: 'x' });
   assert.ok(r && r.key);
-  assert.equal(asserted.length, 1);
+  assert.ok(asserted.length >= 1);
   assert.equal(asserted[0].force, true);
-  assert.ok(asserted[0].jids.includes(PN) && asserted[0].jids.includes(LID));
+  assert.equal(asserted[0].jids.length, 1, 'one address at a time');
+  assert.ok([PN, LID].includes(asserted[0].jids[0]));
 });
 
 test('without assertSessions the keys are fetched and injected directly', async () => {
@@ -65,11 +66,12 @@ test('without assertSessions the keys are fetched and injected directly', async 
   }), { ...FAST, library });
   const r = await s.sendMessage(PN, { text: 'x' });
   assert.ok(r && r.key);
-  assert.equal(injected.length, 1);
+  assert.ok(injected.length >= 1);
   assert.equal(injected[0].repo.id, 'repo');
   assert.equal(injected[0].node.asked.attrs.xmlns, 'encrypt');
   const asked = injected[0].node.asked.content[0].content.map((u) => u.attrs.jid);
-  assert.deepEqual(asked.sort(), [LID, PN].sort());
+  assert.equal(asked.length, 1, 'one address per request');
+  assert.ok([PN, LID].includes(asked[0]));
 });
 
 test('nothing works yet: the message is queued (no throw, no hang) and delivered once a session exists', async () => {
@@ -139,4 +141,40 @@ test('a queued message survives a reconnect (new socket) and is delivered by the
   await fresh.flushOwnerQueue();
   assert.deepEqual(fresh.calls, [PN]);
   assert.equal(fresh.ownerDeliveryStatus().queued, 0);
+});
+
+test('WhatsApp refuses the key request (bad-request): it is not asked again and again', async () => {
+  let asks = 0; const warnings = [];
+  const library = { parseAndInjectE2ESessions: async () => {} };
+  const s = setup(makeSocket({
+    works: () => false,
+    extra: { signalRepository: {}, query: async () => { asks += 1; throw new Error('bad-request'); } },
+  }), { ...FAST, cooldownMs: 1, retryEveryMs: 5, library, warn: (m) => warnings.push(m), blockMs: 60000 });
+  await s.sendMessage(PN, { text: 'a' });
+  const afterFirst = asks;
+  assert.ok(afterFirst >= 1 && afterFirst <= 2, 'each address asked once');
+  await new Promise((r) => setTimeout(r, 5));
+  await s.sendMessage(PN, { text: 'b' });
+  await s.flushOwnerQueue();
+  await s.flushOwnerQueue();
+  assert.equal(asks, afterFirst, 'refused addresses are left alone for the block period');
+  assert.ok(warnings.some((w) => /bad-request/.test(w) && /not asking again/.test(w)));
+  assert.equal(warnings.filter((w) => /key fetch/.test(w)).length <= 2, true, 'the log is not spammed');
+  assert.equal(s.ownerDeliveryStatus().queued, 2, 'nothing is lost');
+});
+
+test('the queue backs off after each failed round, and recovers once a session exists', async () => {
+  const s = setup(makeSocket({ works: (jid, sock) => sock.healthy }), { ...FAST, retryEveryMs: 10, maxBackoffMs: 80, cooldownMs: 1 });
+  await s.sendMessage(PN, { text: 'q' });
+  await s.flushOwnerQueue();
+  const first = s.ownerDeliveryStatus().backoffMs;
+  await s.flushOwnerQueue();
+  await s.flushOwnerQueue();
+  const later = s.ownerDeliveryStatus().backoffMs;
+  assert.ok(later > first, 'waits longer each time');
+  assert.ok(later <= 80, 'but never more than the maximum');
+  s.healthy = true;
+  await s.flushOwnerQueue();
+  assert.equal(s.ownerDeliveryStatus().queued, 0);
+  assert.equal(s.ownerDeliveryStatus().backoffMs, 0, 'pace resets after success');
 });
