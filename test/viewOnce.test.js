@@ -109,6 +109,15 @@ test('preserves the original LID placeholder key for later recovery', async () =
   assert.equal(received.participant, 'sender@s.whatsapp.net');
 });
 
+test('forced recovery retry does not reuse the previous local resend promise', async () => {
+  let calls = 0;
+  const Prince = { requestPlaceholderResend: async () => `REQ-${++calls}` };
+  const key = { remoteJid: 'retry@s.whatsapp.net', id: 'RETRY-1' };
+  await mediaCache.requestPlaceholderResend(Prince, key);
+  await mediaCache.requestPlaceholderResend(Prince, key, { force: true });
+  assert.equal(calls, 2);
+});
+
 test('empty placeholder (no media key) is not downloaded and is explained', async () => {
   const before = downloads;
   const r = await mediaCache.prefetch({}, { key: { id: 'P1' }, message: { viewOnceMessageV2: { message: { imageMessage: {} } } } });

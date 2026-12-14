@@ -1956,11 +1956,14 @@ async function revealViewOnce(Prince, conText, targets) {
                 ...(ctx.participantPn ? { participantPn: ctx.participantPn } : {}),
                 ...(ctx.remoteJidAlt ? { remoteJidAlt: ctx.remoteJidAlt } : {}),
             };
-            void mediaCache.requestPlaceholderResend(Prince, resendKey);
+            // The Prince-Baileys implementation waits 5 seconds before sending
+            // the PDO request. Force a fresh attempt here after a previous .vv
+            // failure; otherwise the local 30-second dedupe hides the retry.
+            void mediaCache.requestPlaceholderResend(Prince, resendKey, { force: true });
             if (mediaCache.isResendPending(quotedId)) {
                 // The response is delivered asynchronously as another
                 // messages.upsert event. Do not keep .wow running for 20s.
-                entry = await mediaCache.waitFor(quotedId, 6000);
+                entry = await mediaCache.waitFor(quotedId, 10000);
             }
         }
 
