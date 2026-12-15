@@ -1959,7 +1959,9 @@ async function revealViewOnce(Prince, conText, targets) {
             // The Prince-Baileys implementation waits 5 seconds before sending
             // the PDO request. Force a fresh attempt here after a previous .vv
             // failure; otherwise the local 30-second dedupe hides the retry.
-            void mediaCache.requestPlaceholderResend(Prince, resendKey, { force: true });
+            mediaCache.requestPlaceholderResend(Prince, resendKey, { force: true })
+                .then((r) => console.log(`[VV] resend request for ${quotedId}: requested=${!!r?.requested} alreadyPending=${!!r?.alreadyPending}${r?.error ? ` error=${r.error.message || r.error}` : ''}`))
+                .catch((e) => console.warn(`[VV] resend request threw for ${quotedId}: ${e?.message || e}`));
             if (mediaCache.isResendPending(quotedId)) {
                 // The response is delivered asynchronously as another
                 // messages.upsert event. Do not keep .wow running for 20s.
@@ -1980,7 +1982,18 @@ async function revealViewOnce(Prince, conText, targets) {
             });
         }
 
-        if (!entry) return reply(mediaCache.VIEW_ONCE_UNAVAILABLE);
+        if (!entry) {
+            console.warn(
+                `[VV] reveal failed id=${quotedId} chat=${conText.from}` +
+                ` cached=${!!mediaCache.get(quotedId)}` +
+                ` quotedPayload=${!!ctx.quotedMessage}` +
+                ` quotedType=${unwrapped?.type || 'none'}` +
+                ` quotedHasMediaKey=${unwrapped ? mediaCache.hasMediaKey(unwrapped.media) : false}` +
+                ` resendPending=${mediaCache.isResendPending(quotedId)}` +
+                ` reason=${mediaCache.getNote(quotedId) || 'no note: the bot never received this message (offline/restarted, or older than 1 hour)'}`
+            );
+            return reply(mediaCache.VIEW_ONCE_UNAVAILABLE);
+        }
 
         const mediaType = entry.type || unwrapped?.type;
         const caption = mediaType === "audioMessage"
