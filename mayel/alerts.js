@@ -39,9 +39,9 @@ async function sendWhatsApp(message, socket, configuredOwnerNumber) {
   await socket.sendMessage(destination + "@s.whatsapp.net", { text: message });
 }
 
-async function notify(type, detail, socket, configuredOwnerNumber) {
+async function notify(type, detail, socket, configuredOwnerNumber, cooldownMs = 120000) {
   const key = type.toLowerCase().replace(/[^a-z0-9]+/g, "-");
-  if (!allowed(key)) return;
+  if (!allowed(key, cooldownMs)) return;
   const name = process.env.BOT_NAME || "HAYWHY MDX";
   const stamp = new Date().toLocaleString("en-NG", { timeZone: "Africa/Lagos" });
   const message = [
@@ -139,7 +139,15 @@ function connectionOpened(socket, configuredOwnerNumber, configuredOwnerName, de
 }
 
 function seriousError(detail, socket, configuredOwnerNumber) {
-  void notify("Serious server error", detail, socket, configuredOwnerNumber);
+  const message = String(detail || "");
+  // Missing Signal sessions are recoverable WhatsApp encryption events, not a server outage.
+  // Keep them in the server logs/heartbeat, but do not repeatedly interrupt the owner.
+  if (/\\bno sessions?\\b|no session found|no open session/i.test(message)) {
+    console.warn("[HAYWHY alerts] Suppressed repetitive missing Signal-session notification.");
+    return;
+  }
+  // Other serious errors remain alertable, but identical events are limited to one alert per 30 minutes.
+  void notify("Serious server error", message, socket, configuredOwnerNumber, 30 * 60 * 1000);
 }
 
 module.exports = { connectionClosed, connectionOpened, seriousError };
