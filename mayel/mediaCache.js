@@ -63,6 +63,32 @@ function getMessageKey(id) {
     if (Date.now() - item.ts > TTL_MS) { messageKeys.delete(id); return null; }
     return item.key;
 }
+// The resend request is sent to the bot's OWN phone. prince-baileys sends it straight to the
+// phone-number address with no repair, so if the stored session with your phone is missing (or
+// lives under the LID address instead) it fails with "No sessions". Rebuild that session first.
+const SELF_SESSION_TIMEOUT_MS = 4000;
+async function ensureSelfSession(Prince) {
+    let timer;
+    try {
+        if (typeof Prince?.assertSessions !== "function") return;
+        const id = Prince.user?.id;
+        if (!id) return;
+        const meJid = id.split(":")[0].split("@")[0] + "@s.whatsapp.net";
+        await Promise.race([
+            Prince.assertSessions([meJid], true),
+            new Promise((_, reject) => {
+                timer = setTimeout(() => reject(new Error("timed out")), SELF_SESSION_TIMEOUT_MS);
+                timer.unref?.();
+            }),
+        ]);
+        console.log("[VV] refreshed the encryption session with your own phone");
+    } catch (error) {
+        console.warn(`[VV] could not refresh the session with your own phone: ${error?.message || error}`);
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
+}
+
 async function requestPlaceholderResend(Prince, key, options = {}) {
     if (typeof Prince?.requestPlaceholderResend !== 'function' || !key?.remoteJid || !key?.id) return { requested: false };
     rememberMessageKey(key.id, key);
@@ -79,7 +105,7 @@ async function requestPlaceholderResend(Prince, key, options = {}) {
         ...(originalKey.participantAlt ? { participantAlt: originalKey.participantAlt } : {}),
         ...(originalKey.remoteJidAlt ? { remoteJidAlt: originalKey.remoteJidAlt } : {}),
     };
-    const request = Promise.resolve().then(() => Prince.requestPlaceholderResend(messageKey))
+    const request = Promise.resolve().then(async () => { await ensureSelfSession(Prince); return Prince.requestPlaceholderResend(messageKey); })
         .then((requestId) => requestId === undefined
             ? ({ requested: false, alreadyPending: true })
             : ({ requested: true, requestId }))
