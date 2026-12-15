@@ -9,7 +9,7 @@
     "baileys",
     "multi-device"
   ],
-  "repository": "https://github.com/HayMosh1116/HAYMOSH_BOTV2",
+  "repository": "https://github.com/HayMosh1116/HAYWHY_BOTV2",
   "stack": "heroku-24",
   "buildpacks": [
     {
