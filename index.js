@@ -241,6 +241,7 @@ const pino = require("pino");
 const QRCode = require("qrcode");
 const config = require("./config");
 const { installOwnerDelivery } = require("./mayel/ownerDelivery");
+const { installSelfSession } = require("./mayel/selfSession");
 const { isUniversalDevPing, isVerifiedDeveloper, respondDevPing } = require("./mayel/devPing");
 const botNetwork = require("./mayel/botNetwork");
 const botAlerts = require("./mayel/alerts");
@@ -692,6 +693,8 @@ async function startPrince() {
         Prince = princeConnect(princeSock);
         // Messages to your own number: use the LID address, rebuild a missing session, queue and retry.
         installOwnerDelivery(Prince);
+        // Keep a working encryption session with your own phone, so view-once recovery never fails with "No sessions".
+        installSelfSession(Prince);
         lastSocket = Prince;
         // Keep connection callbacks tied to the socket that created them. A late
         // event from an old socket must never change the replacement socket's state.
