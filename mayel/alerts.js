@@ -142,7 +142,7 @@ function seriousError(detail, socket, configuredOwnerNumber) {
   const message = String(detail || "");
   // Missing Signal sessions are recoverable WhatsApp encryption events, not a server outage.
   // Keep them in the server logs/heartbeat, but do not repeatedly interrupt the owner.
-  if (/\\bno sessions?\\b|no session found|no open session/i.test(message)) {
+  if (/\bno (?:matching )?sessions?\b|no session found|no open session|no session record|bad mac|sessionerror/i.test(message)) {
     console.warn("[HAYWHY alerts] Suppressed repetitive missing Signal-session notification.");
     return;
   }
