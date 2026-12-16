@@ -1959,13 +1959,23 @@ async function revealViewOnce(Prince, conText, targets) {
             // The Prince-Baileys implementation waits 5 seconds before sending
             // the PDO request. Force a fresh attempt here after a previous .vv
             // failure; otherwise the local 30-second dedupe hides the retry.
-            mediaCache.requestPlaceholderResend(Prince, resendKey, { force: true })
-                .then((r) => console.log(`[VV] resend request for ${quotedId}: requested=${!!r?.requested} alreadyPending=${!!r?.alreadyPending}${r?.error ? ` error=${r.error.message || r.error}` : ''}`))
-                .catch((e) => console.warn(`[VV] resend request threw for ${quotedId}: ${e?.message || e}`));
+            const resendRequest = mediaCache.requestPlaceholderResend(Prince, resendKey, { force: true })
+                .then((r) => {
+                    console.log(`[VV] resend request for ${quotedId}: requested=${!!r?.requested} alreadyPending=${!!r?.alreadyPending}${r?.error ? ` error=${r.error.message || r.error}` : ''}`);
+                    return r;
+                })
+                .catch((e) => {
+                    console.warn(`[VV] resend request threw for ${quotedId}: ${e?.message || e}`);
+                    return null;
+                });
             if (mediaCache.isResendPending(quotedId)) {
-                // The response is delivered asynchronously as another
-                // messages.upsert event. Do not keep .wow running for 20s.
-                entry = await mediaCache.waitFor(quotedId, 10000);
+                // The library waits about 5 s before it sends the request, so wait for the request to
+                // actually go out first, then give the phone up to 15 s (the library's own limit) to
+                // answer. The answer arrives asynchronously as another messages.upsert event.
+                const outcome = await resendRequest;
+                if (outcome?.requested || outcome?.alreadyPending) {
+                    entry = await mediaCache.waitFor(quotedId, 15000);
+                }
             }
         }
 
@@ -1992,7 +2002,12 @@ async function revealViewOnce(Prince, conText, targets) {
                 ` resendPending=${mediaCache.isResendPending(quotedId)}` +
                 ` reason=${mediaCache.getNote(quotedId) || 'no note: the bot never received this message (offline/restarted, or older than 1 hour)'}`
             );
-            return reply(mediaCache.VIEW_ONCE_UNAVAILABLE);
+            await reply(mediaCache.VIEW_ONCE_UNAVAILABLE);
+            const failNote = mediaCache.getNote(quotedId);
+            if (failNote && /absent from node|could not decrypt/i.test(failNote)) {
+                await reply("ℹ️ WhatsApp sent the bot only an empty placeholder for this view-once, not the photo/video. WhatsApp withholds view-once media from linked devices, so the bot can only reveal it if your phone sends it back after the resend request. If that never happens, this one cannot be revealed.");
+            }
+            return;
         }
 
         const mediaType = entry.type || unwrapped?.type;
