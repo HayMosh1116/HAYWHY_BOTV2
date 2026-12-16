@@ -11,6 +11,10 @@
 //   1. a few seconds after the connection opens, and every few minutes after that, if missing,
 //   2. instantly, if an encryption for your own phone fails with "No sessions" (it rebuilds the
 //      session and retries that one send, so even the very first view-once can be recovered).
+//
+// Important: prince-baileys' assertSessions() keeps a process-wide "dead devices" list and adds a
+// device to it for good after ONE failed key fetch. After that it silently does nothing, so this
+// module fetches the keys itself (a direct "encrypt" query) and reports what WhatsApp answered.
 // Everything is best effort: it never throws and never blocks message handling.
 
 const SESSION_ERROR = /no sessions?\b|no open session|no session record/i;
@@ -18,6 +22,12 @@ const SESSION_ERROR = /no sessions?\b|no open session|no session record/i;
 const digitsOf = (jid) => String(jid || '').split('@')[0].split(':')[0].replace(/\D/g, '');
 const serverOf = (jid) => String(jid || '').split('@')[1] || '';
 const isPrimaryDevice = (jid) => !String(jid || '').split('@')[0].includes(':');
+const maskJid = (jid) => { const d = digitsOf(jid); return d ? `***${d.slice(-4)}${serverOf(jid) === 'lid' ? ' (LID)' : ''}` : 'unknown'; };
+const errText = (error) => String(error && error.message ? error.message : error);
+
+function safeRequire(name) {
+  try { return require(name); } catch (_) { return null; }
+}
 
 function withTimeout(promise, ms) {
   let timer;
@@ -30,8 +40,16 @@ function withTimeout(promise, ms) {
   ]).finally(() => clearTimeout(timer));
 }
 
+// Point the <user jid="..."> entries of a key-fetch answer at a different address.
+function relabelUsers(node, jid) {
+  const list = Array.isArray(node && node.content) ? node.content.find((c) => c && c.tag === 'list') : null;
+  for (const user of (list && Array.isArray(list.content)) ? list.content : []) {
+    if (user && user.tag === 'user') user.attrs = { ...user.attrs, jid };
+  }
+}
+
 function installSelfSession(Prince, options = {}) {
-  if (!Prince || typeof Prince.assertSessions !== 'function') return Prince;
+  if (!Prince) return Prince;
   if (Prince.__selfSessionInstalled) return Prince;
 
   const log = options.log || ((...a) => console.log(...a));
@@ -40,11 +58,19 @@ function installSelfSession(Prince, options = {}) {
   const checkEveryMs = options.checkEveryMs ?? 5 * 60000;
   const cooldownMs = options.cooldownMs ?? 30000;
   const timeoutMs = options.timeoutMs ?? 8000;
+  const warnEveryMs = options.warnEveryMs ?? 30 * 60000;
 
   let stopped = false;
   let repairing = null;
   let lastRepairAt = 0;
+  const warnedAt = {};
   const timers = new Set();
+
+  function warnOnce(key, message) {
+    if (warnedAt[key] && Date.now() - warnedAt[key] < warnEveryMs) return;
+    warnedAt[key] = Date.now();
+    warn(message);
+  }
 
   function ownJids() {
     const user = Prince.user || {};
@@ -82,6 +108,53 @@ function installSelfSession(Prince, options = {}) {
     }
   }
 
+  // Ask WhatsApp for the phone's keys ourselves and build the session from them.
+  // keysFor: the address we ask about; storeAs: the address the session is saved under.
+  async function fetchKeys(keysFor, storeAs) {
+    const library = options.library || safeRequire('prince-baileys');
+    if (!library || typeof library.parseAndInjectE2ESessions !== 'function' || typeof Prince.query !== 'function' || !Prince.signalRepository) {
+      throw new Error('direct key fetch is not available in this library version');
+    }
+    const node = await withTimeout(Prince.query({
+      tag: 'iq',
+      attrs: { xmlns: 'encrypt', type: 'get', to: '@s.whatsapp.net' },
+      content: [{ tag: 'key', attrs: {}, content: [{ tag: 'user', attrs: { jid: keysFor } }] }],
+    }), timeoutMs);
+    if (storeAs && storeAs !== keysFor) relabelUsers(node, storeAs);
+    await library.parseAndInjectE2ESessions(node, Prince.signalRepository);
+  }
+
+  // Rebuild the session for ONE address. Returns { ok, how, errors }.
+  async function rebuildOne(jid) {
+    const errors = [];
+    // 1. the library's own helper (instant no-op if it once failed on this device)
+    if (typeof Prince.assertSessions === 'function') {
+      try {
+        if (await withTimeout(Prince.assertSessions([jid], true), timeoutMs)) return { ok: true, how: 'library', errors };
+      } catch (error) {
+        errors.push(`library: ${errText(error)}`);
+      }
+    }
+    // 2. fetch the keys directly
+    try {
+      await fetchKeys(jid, jid);
+      return { ok: true, how: 'direct key fetch', errors };
+    } catch (error) {
+      errors.push(`direct: ${errText(error)}`);
+    }
+    // 3. WhatsApp may only hand out keys under the LID address: ask there, save under this address
+    const own = ownJids();
+    if (serverOf(jid) === 's.whatsapp.net' && own.lid && digitsOf(jid) === digitsOf(own.pn)) {
+      try {
+        await fetchKeys(own.lid, jid);
+        return { ok: true, how: 'LID address', errors };
+      } catch (error) {
+        errors.push(`LID: ${errText(error)}`);
+      }
+    }
+    return { ok: false, how: null, errors };
+  }
+
   // Build a fresh session with the owner's phone. force=true rebuilds even if one is stored.
   async function ensureOwnPhoneSession({ force = false, reason = '', jids } = {}) {
     if (stopped) return false;
@@ -99,14 +172,14 @@ function installSelfSession(Prince, options = {}) {
       lastRepairAt = Date.now();
       let built = false;
       for (const jid of targets) {
-        try {
-          await withTimeout(Prince.assertSessions([jid], true), timeoutMs);
+        const result = await rebuildOne(jid);
+        if (result.ok) {
           built = true;
-        } catch (error) {
-          warn(`[SELF-SESSION] Could not rebuild the session with your own phone: ${error && error.message ? error.message : error}`);
+          log(`[SELF-SESSION] Rebuilt the encryption session with your own phone via ${result.how}${reason ? ` (${reason})` : ''}.`);
+        } else {
+          warnOnce(`fail|${jid}`, `[SELF-SESSION] Could not rebuild the session with ${maskJid(jid)}: ${result.errors.join(' | ') || 'no answer'}`);
         }
       }
-      if (built) log(`[SELF-SESSION] Rebuilt the encryption session with your own phone${reason ? ` (${reason})` : ''}.`);
       return built;
     })().finally(() => { repairing = null; });
     return repairing;
@@ -121,7 +194,7 @@ function installSelfSession(Prince, options = {}) {
         return await original(args);
       } catch (error) {
         const target = ownPrimaryTarget(args && args.jid);
-        if (!target || !SESSION_ERROR.test(String(error && error.message ? error.message : error))) throw error;
+        if (!target || !SESSION_ERROR.test(errText(error))) throw error;
         log('[SELF-SESSION] No session with your own phone while sending to it; rebuilding and retrying once.');
         const built = await ensureOwnPhoneSession({ force: true, reason: 'send failed', jids: [target] });
         if (!built) throw error;
