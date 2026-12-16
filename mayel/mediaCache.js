@@ -70,6 +70,10 @@ const SELF_SESSION_TIMEOUT_MS = 4000;
 async function ensureSelfSession(Prince) {
     let timer;
     try {
+        if (typeof Prince?.ensureOwnPhoneSession === "function") {
+            await Prince.ensureOwnPhoneSession({ force: true, reason: "view-once resend" });
+            return;
+        }
         if (typeof Prince?.assertSessions !== "function") return;
         const id = Prince.user?.id;
         if (!id) return;
