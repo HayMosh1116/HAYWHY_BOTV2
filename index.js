@@ -64,6 +64,7 @@ const {
     resetWarnings
 } = require("./mayel");
 const { PrinceAntiEdit, PrinceAutoReply, flushAutoReplyState } = require("./mayel/gmdFunctions2");
+const mediaCache = require("./mayel/mediaCache");
 if (typeof PrinceAntiEdit !== "function" || typeof PrinceAutoReply !== "function") {
     console.warn("[BOT] mayel/gmdFunctions2.js is out of date (PrinceAntiEdit or PrinceAutoReply is missing). Upload the matching file.");
 }
