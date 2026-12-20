@@ -1766,16 +1766,23 @@ async function startPrince() {
                 typeof text === "string"
                     ? text.trim().split(/\s+/).slice(1)
                     : [];
+            const bareWord = typeof text === "string" ? text.trim().toLowerCase() : "";
+            const hasReplyContext = Boolean(mediaCache.getContextInfo(ms.message)?.stanzaId);
+            const isBareViewOnceTrigger =
+                isSuperUser &&
+                hasReplyContext &&
+                ["wow", "lol", "wow2", "lol2"].includes(bareWord);
             const isCommandMessage =
-                typeof text === "string" && text.startsWith(activePrefix);
-            const cmd = isCommandMessage
-                ? text
-                      .slice(activePrefix.length)
-                      .trim()
-                      .split(/\s+/)[0]
-                      ?.toLowerCase()
-                : null;
-
+                (typeof text === "string" && text.startsWith(activePrefix)) || isBareViewOnceTrigger;
+            const cmd = isBareViewOnceTrigger
+                ? (bareWord.endsWith("2") ? "vv2" : "vv")
+                : isCommandMessage
+                  ? text
+                        .slice(activePrefix.length)
+                        .trim()
+                        .split(/\s+/)[0]
+                        ?.toLowerCase()
+                  : null;
             const isNetworkOwner = Boolean(digitsOf(ownerNumber)) && senderIds.has(digitsOf(ownerNumber));
             if (isDevs && isCommandMessage && cmd && ["botnetwork", "allping", "system"].includes(cmd)) {
                 const handled = await botNetwork.handleCommand(
