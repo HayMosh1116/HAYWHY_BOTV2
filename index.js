@@ -2145,8 +2145,17 @@ async function startPrince() {
                 } */
             }
         };
-        Prince.ev.on("messages.upsert", async ({ messages = [], type }) => {
+       Prince.ev.on("messages.upsert", async ({ messages = [], type }) => {
             if (typeof thisPrince !== "undefined" && Prince !== thisPrince) return;
+            for (const rawMsg of messages || []) {
+                if (rawMsg?.key?.id && rawMsg?.message) {
+                    mediaCache.rememberMessageKey(rawMsg.key.id, rawMsg.key);
+                    const unwrapped = mediaCache.unwrapMessage(rawMsg.message);
+                    if (unwrapped.viewOnce || unwrapped.type) {
+                        void mediaCache.prefetch(Prince, rawMsg, { persistViewOnce: unwrapped.viewOnce });
+                    }
+                }
+            }
             console.log(`[INCOMING DIAG] upsert type=${String(type)} batch=${messages.length}`);
             // Notify is the normal live path. During a reconnect only, accept
             // non-self append messages whose WhatsApp timestamps fall inside
