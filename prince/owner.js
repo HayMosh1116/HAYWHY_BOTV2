@@ -1916,10 +1916,6 @@ async function revealViewOnce(Prince, conText, targets) {
     const { mek, reply, react, botName, isSuperUser } = conText;
     if (!isSuperUser) return reply("❌ Owner Only Command!");
 
-    // Read the reply data through any wrapper (disappearing-message chats,
-    // messages sent from the linked phone, captions on media, etc.). Keep the
-    // dispatcher-provided fields as fallbacks for device-sent replies where
-    // the normalized message omits part of the quoted payload.
     const ctx = mediaCache.getContextInfo(mek.message)
         || mediaCache.getContextInfo(conText.quotedMsg)
         || mediaCache.getContextInfo(conText.quoted)
@@ -1929,36 +1925,51 @@ async function revealViewOnce(Prince, conText, targets) {
         return reply("❌ Please reply directly to a View Once image, video, or audio message.");
     }
 
-    // Empty placeholders may contain no quotedMessage payload at all. In that
-    // case, recover by the original stanza ID from the cache or linked phone.
     const unwrapped = ctx.quotedMessage ? mediaCache.unwrapMessage(ctx.quotedMessage) : null;
     if (unwrapped?.type && !["imageMessage", "videoMessage", "audioMessage"].includes(unwrapped.type)) {
         return reply("❌ The quoted message is not a supported View Once image, video, or audio.");
-    }
-    if (unwrapped?.type && !unwrapped.viewOnce && !mediaCache.get(quotedId)) {
-        return reply("❌ The quoted media is not marked as View Once.");
     }
     if (ctx.quotedMessage && !unwrapped?.type && !mediaCache.get(quotedId)) {
         return reply("❌ The quoted message is not a supported View Once image, video, or audio.");
     }
 
+    const selfJid = Prince.user?.id
+        ? Prince.user.id.split(":")[0].split("@")[0] + "@s.whatsapp.net"
+        : null;
+    const isQuotedFromMe = Boolean(
+        ctx.participant && (
+            ctx.participant === selfJid ||
+            ctx.participant === Prince.user?.id ||
+            (Prince.user?.lid && ctx.participant.split(":")[0] === Prince.user.lid.split(":")[0])
+        )
+    );
+
     try {
         let entry = await mediaCache.getOrWait(quotedId);
 
-        // Ask the primary phone to resend the placeholder without blocking the
-        // command on Prince-baileys' 5s + 15s internal request timeout.
+        // Try direct download first if the quoted message still carries a mediaKey
+        if (!entry && unwrapped && mediaCache.hasMediaKey(unwrapped.media)) {
+            entry = await mediaCache.prefetch(Prince, {
+                key: {
+                    remoteJid: conText.from,
+                    id: quotedId,
+                    participant: ctx.participant,
+                    fromMe: isQuotedFromMe,
+                },
+                message: { [unwrapped.type]: unwrapped.media },
+            }, { persistViewOnce: true });
+        }
+
+        // Fall back to PDO placeholder resend from primary phone
         if (!entry) {
             const resendKey = mediaCache.getMessageKey(quotedId) || {
                 remoteJid: ctx.remoteJid || conText.from,
                 id: quotedId,
-                fromMe: false,
+                fromMe: isQuotedFromMe,
                 ...(ctx.participant ? { participant: ctx.participant } : {}),
                 ...(ctx.participantPn ? { participantPn: ctx.participantPn } : {}),
                 ...(ctx.remoteJidAlt ? { remoteJidAlt: ctx.remoteJidAlt } : {}),
             };
-            // The Prince-Baileys implementation waits 5 seconds before sending
-            // the PDO request. Force a fresh attempt here after a previous .vv
-            // failure; otherwise the local 30-second dedupe hides the retry.
             const resendRequest = mediaCache.requestPlaceholderResend(Prince, resendKey, { force: true })
                 .then((r) => {
                     console.log(`[VV] resend request for ${quotedId}: requested=${!!r?.requested} alreadyPending=${!!r?.alreadyPending}${r?.error ? ` error=${r.error.message || r.error}` : ''}`);
@@ -1969,27 +1980,11 @@ async function revealViewOnce(Prince, conText, targets) {
                     return null;
                 });
             if (mediaCache.isResendPending(quotedId)) {
-                // The library waits about 5 s before it sends the request, so wait for the request to
-                // actually go out first, then give the phone up to 15 s (the library's own limit) to
-                // answer. The answer arrives asynchronously as another messages.upsert event.
                 const outcome = await resendRequest;
                 if (outcome?.requested || outcome?.alreadyPending) {
                     entry = await mediaCache.waitFor(quotedId, 15000);
                 }
             }
-        }
-
-        // Recovery fallback for quoted messages that still retain their media key.
-        if (!entry && unwrapped && mediaCache.hasMediaKey(unwrapped.media)) {
-            entry = await mediaCache.prefetch(Prince, {
-                key: {
-                    remoteJid: conText.from,
-                    id: quotedId,
-                    participant: ctx.participant,
-                    fromMe: false,
-                },
-                message: { [unwrapped.type]: unwrapped.media },
-            });
         }
 
         if (!entry) {
@@ -2000,13 +1995,9 @@ async function revealViewOnce(Prince, conText, targets) {
                 ` quotedType=${unwrapped?.type || 'none'}` +
                 ` quotedHasMediaKey=${unwrapped ? mediaCache.hasMediaKey(unwrapped.media) : false}` +
                 ` resendPending=${mediaCache.isResendPending(quotedId)}` +
-                ` reason=${mediaCache.getNote(quotedId) || 'no note: the bot never received this message (offline/restarted, or older than 1 hour)'}`
+                ` reason=${mediaCache.getNote(quotedId) || 'no note'}`
             );
             await reply(mediaCache.VIEW_ONCE_UNAVAILABLE);
-            const failNote = mediaCache.getNote(quotedId);
-            if (failNote && /absent from node|could not decrypt/i.test(failNote)) {
-                await reply("ℹ️ WhatsApp sent the bot only an empty placeholder for this view-once, not the photo/video. WhatsApp withholds view-once media from linked devices, so the bot can only reveal it if your phone sends it back after the resend request. If that never happens, this one cannot be revealed.");
-            }
             return;
         }
 
@@ -2016,9 +2007,6 @@ async function revealViewOnce(Prince, conText, targets) {
             : `${entry.media.caption ? entry.media.caption + "\n\n" : ""}> *REVEALED BY ${botName || "HAYWHY MDX"}*`;
         const content = mediaCache.toSendContent(entry, caption);
 
-        const selfJid = Prince.user?.id
-            ? Prince.user.id.split(":")[0].split("@")[0] + "@s.whatsapp.net"
-            : null;
         const sent = new Set();
         for (const target of targets(conText.from, selfJid)) {
             if (!target || sent.has(target)) continue;
@@ -2032,7 +2020,6 @@ async function revealViewOnce(Prince, conText, targets) {
         return reply(`❌ Couldn't reveal that media: ${error.message || "Unknown error"}`);
     }
 }
-
 gmd({
   pattern: "vv2",
   aliases: ["‎2", "reveal2", "wow2", "lol2"],
