@@ -65,6 +65,14 @@ const {
 } = require("./mayel");
 const { PrinceAntiEdit, PrinceAutoReply, flushAutoReplyState } = require("./mayel/gmdFunctions2");
 const mediaCache = require("./mayel/mediaCache");
+const recentViewOnceStubKeys = new Map();
+function trackViewOnceStubKey(key) {
+    if (!key?.id || !key?.remoteJid) return;
+    recentViewOnceStubKeys.set(key.id, { key, ts: Date.now() });
+    for (const [id, entry] of recentViewOnceStubKeys.entries()) {
+        if (Date.now() - entry.ts > 2 * 60 * 1000) recentViewOnceStubKeys.delete(id);
+    }
+}
 if (typeof PrinceAntiEdit !== "function" || typeof PrinceAutoReply !== "function") {
     console.warn("[BOT] mayel/gmdFunctions2.js is out of date (PrinceAntiEdit or PrinceAutoReply is missing). Upload the matching file.");
 }
