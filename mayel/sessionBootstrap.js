@@ -13,9 +13,18 @@ async function loadSession(options = {}) {
   const sessionDir = options.authDir === undefined ? defaultAuthDir : getAuthDir(options.authDir);
   const log = options.logger || console;
   const sessionPath = path.join(sessionDir, 'creds.json');
+  const preferLocal = options.preferLocal === true;
 
   await fs.promises.mkdir(sessionDir, { recursive: true, mode: 0o700 });
   await fs.promises.chmod(sessionDir, 0o700);
+
+  // A durable auth provider may already have restored the newest multi-file
+  // state. In that case SESSION_ID is only a bootstrap fallback and must not
+  // overwrite newer Signal keys with the original token after a dyno restart.
+  if (preferLocal && fs.existsSync(sessionPath)) {
+    log.log('📡 Session      : ♻️ Reusing the durable local auth state');
+    return { mode: 'local', authDir: sessionDir };
+  }
 
   if (!id) {
     if (fs.existsSync(sessionPath)) {
