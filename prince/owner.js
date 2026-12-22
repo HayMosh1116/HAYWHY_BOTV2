@@ -1909,7 +1909,7 @@ gmd({
 });
 
 
-// Shared view-once reveal used by .vv / .vo / .wow / .vv2.
+// Shared view-once recovery engine used by the separate .vv / .vo / .wow / .vv2 commands.
 // Prefer the original-message cache because WhatsApp may strip mediaKey
 // from quoted view-once messages. Fall back only when the quoted key remains.
 async function revealViewOnce(Prince, conText, targets) {
@@ -2035,10 +2035,20 @@ gmd({
 
 gmd({
   pattern: "vv",
-  aliases: ["vo", "‎", "reveal", "wow", "lol"],
+  aliases: ["‎", "reveal", "wow", "lol"],
   react: "🙄",
   category: "owner",
   description: "Reveal View Once image, video, or audio in chat and bot DM",
+}, async (from, Prince, conText) => {
+    return revealViewOnce(Prince, conText, (chat, self) => [chat, self]);
+});
+
+gmd({
+  pattern: "vo",
+  aliases: [],
+  react: "🙄",
+  category: "owner",
+  description: "Open View Once image, video, or audio in chat and bot DM",
 }, async (from, Prince, conText) => {
     return revealViewOnce(Prince, conText, (chat, self) => [chat, self]);
 });

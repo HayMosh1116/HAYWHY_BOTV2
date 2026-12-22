@@ -144,8 +144,10 @@ const start = src.indexOf('async function revealViewOnce(');
 const end = src.indexOf('\ngmd({', start);
 const revealViewOnce = vm.runInNewContext(`${src.slice(start, end)}\nrevealViewOnce;`, { mediaCache, console });
 
-test('.vo is registered as the full chat-and-DM View Once reveal command', () => {
-  assert.match(src, /pattern:\s*["']vv["'][\s\S]*?aliases:\s*\[[^\]]*["']vo["']/);
+test('.vo is registered as a separate full chat-and-DM View Once command', () => {
+  assert.match(src, /pattern:\s*["']vv["'][\s\S]*?aliases:\s*\[[^\]]*\]/);
+  assert.doesNotMatch(src, /pattern:\s*["']vv["'][\s\S]*?aliases:\s*\[[^\]]*["']vo["']/);
+  assert.match(src, /pattern:\s*["']vo["'][\s\S]*?description:\s*["']Open View Once/);
 });
 
 function run(quoted, { id = 'Q' + Math.random(), wrap = (m) => m, targets = (c, s) => [c, s] } = {}) {
