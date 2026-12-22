@@ -1909,7 +1909,7 @@ gmd({
 });
 
 
-// Shared view-once reveal used by .vv / .wow / .vv2.
+// Shared view-once reveal used by .vv / .vo / .wow / .vv2.
 // Prefer the original-message cache because WhatsApp may strip mediaKey
 // from quoted view-once messages. Fall back only when the quoted key remains.
 async function revealViewOnce(Prince, conText, targets) {
@@ -2035,7 +2035,7 @@ gmd({
 
 gmd({
   pattern: "vv",
-  aliases: ["‎", "reveal", "wow", "lol"],
+  aliases: ["vo", "‎", "reveal", "wow", "lol"],
   react: "🙄",
   category: "owner",
   description: "Reveal View Once image, video, or audio in chat and bot DM",
