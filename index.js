@@ -2153,10 +2153,10 @@ async function startPrince() {
                 } */
             }
         };
-       Prince.ev.on("messages.upsert", async ({ messages = [], type }) => {
+        Prince.ev.on("messages.upsert", async ({ messages = [], type }) => {
             if (typeof thisPrince !== "undefined" && Prince !== thisPrince) return;
             for (const rawMsg of messages || []) {
-                if (rawMsg?.key?.id && rawMsg?.message) {
+                if (typeof mediaCache !== "undefined" && rawMsg?.key?.id && rawMsg?.message) {
                     mediaCache.rememberMessageKey(rawMsg.key.id, rawMsg.key);
                     const unwrapped = mediaCache.unwrapMessage(rawMsg.message);
                     if (unwrapped.viewOnce || unwrapped.type) {

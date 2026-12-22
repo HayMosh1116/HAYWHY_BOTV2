@@ -1929,6 +1929,9 @@ async function revealViewOnce(Prince, conText, targets) {
     if (unwrapped?.type && !["imageMessage", "videoMessage", "audioMessage"].includes(unwrapped.type)) {
         return reply("❌ The quoted message is not a supported View Once image, video, or audio.");
     }
+    if (ctx.quotedMessage && unwrapped?.type && !unwrapped.viewOnce && !mediaCache.get(quotedId)) {
+        return reply("❌ The quoted message is not marked as View Once.");
+    }
     if (ctx.quotedMessage && !unwrapped?.type && !mediaCache.get(quotedId)) {
         return reply("❌ The quoted message is not a supported View Once image, video, or audio.");
     }
