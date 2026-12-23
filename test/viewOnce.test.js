@@ -6,9 +6,13 @@ const vm = require('vm');
 
 // Stub the WhatsApp library so the media helpers load without a connection.
 let downloads = 0;
+const baileysStub = {
+  downloadMediaMessage: async () => { downloads++; return Buffer.from('MEDIA'); },
+  downloadContentFromMessage: async function* () { yield Buffer.from('MEDIA'); },
+};
 const origLoad = Module._load;
 Module._load = function (req, ...rest) {
-  if (req === 'prince-baileys') return { downloadMediaMessage: async () => { downloads++; return Buffer.from('MEDIA'); } };
+  if (req === 'prince-baileys') return baileysStub;
   if (req === 'prince-baileys/lib/Utils/logger') return { default: { child: () => ({}) } };
   return origLoad.call(this, req, ...rest);
 };
@@ -142,7 +146,7 @@ test('same-ID resend replacement is cached even without a view-once wrapper', as
 const src = fs.readFileSync(require.resolve('../prince/owner'), 'utf8');
 const start = src.indexOf('async function revealViewOnce(');
 const end = src.indexOf('\ngmd({', start);
-const revealViewOnce = vm.runInNewContext(`${src.slice(start, end)}\nrevealViewOnce;`, { mediaCache, console });
+const revealViewOnce = vm.runInNewContext(`${src.slice(start, end)}\nrevealViewOnce;`, { mediaCache, console, Buffer, downloadMediaMessage: baileysStub.downloadMediaMessage, downloadContentFromMessage: baileysStub.downloadContentFromMessage });
 
 test('.vo is registered as a separate full chat-and-DM View Once command', () => {
   assert.match(src, /pattern:\s*["']vv["'][\s\S]*?aliases:\s*\[[^\]]*\]/);
@@ -170,6 +174,14 @@ test('.vv2 sends only to bot DM; video and voice note work', async () => {
   assert.equal(v.sent.length, 1); assert.ok(v.sent[0][1].video);
   const a = await run({ viewOnceMessageV2Extension: { message: { audioMessage: { ptt: true, mediaKey: key() } } } });
   assert.ok(a.sent[0][1].audio); assert.equal(a.sent[0][1].ptt, true);
+});
+
+test('.vv supports view-once stickers and documents', async () => {
+  const sticker = await run({ viewOnceMessageV2: { message: { stickerMessage: { mediaKey: key(), mimetype: 'image/webp' } } } });
+  assert.ok(sticker.sent[0][1].sticker);
+  const document = await run({ viewOnceMessageV2: { message: { documentMessage: { mediaKey: key(), fileName: 'file.pdf', mimetype: 'application/pdf' } } } });
+  assert.ok(document.sent[0][1].document);
+  assert.equal(document.sent[0][1].fileName, 'file.pdf');
 });
 
 test('.vv works when the command is sent in a disappearing-messages chat', async () => {
