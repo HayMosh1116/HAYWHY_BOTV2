@@ -9,10 +9,11 @@ const { downloadMediaMessage } = require("prince-baileys");
 const logger = require("prince-baileys/lib/Utils/logger").default.child({});
 const viewOnceGridFs = require("./viewOnceGridFs");
 
-const TTL_MS = 60 * 60 * 1000; // keep for 1 hour
-const MAX_ITEM = 16 * 1024 * 1024; // skip files above 16 MB
-const MAX_TOTAL = 150 * 1024 * 1024; // total memory cap
-const DOWNLOAD_TIMEOUT_MS = 30 * 1000; // never leave recovery waiting forever
+const TTL_MS = 30 * 60 * 1000; // keep for 30 minutes to limit long-lived buffers
+const MAX_ITEM = 12 * 1024 * 1024; // skip files above 12 MB
+const MAX_TOTAL = 48 * 1024 * 1024; // total in-memory media cap (keep headroom on 512 MB servers)
+const DOWNLOAD_TIMEOUT_MS = 20 * 1000; // never leave recovery waiting forever
+const MAX_PENDING_DOWNLOADS = 2; // prevent bursts of media downloads from starving the WhatsApp socket
 const PERSISTENT_LOAD_TIMEOUT_MS = 1500; // recovery must not wait on an unavailable database
 const VIEW_ONCE_UNAVAILABLE = "⚠️ View-once media unavailable. Keep the linked phone online and resend it.";
 
@@ -240,6 +241,10 @@ function prefetch(Prince, ms, options = {}) {
         const existing = get(id);
         if (existing) return Promise.resolve(existing);
         if (pending.has(id)) return pending.get(id);
+        if (pending.size >= MAX_PENDING_DOWNLOADS) {
+            note(id, "media caching was skipped because the server is already processing other media downloads");
+            return Promise.resolve(null);
+        }
 
         const { type, media, viewOnce } = unwrapMessage(ms.message);
         if (!type || !hasMediaKey(media)) {
