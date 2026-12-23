@@ -55,6 +55,8 @@ function vvUnwrap(message) {
 async function vvResolveMessage(conn, quoted) {
     const quotedKey = quoted?.fakeObj?.key || {};
     let original = null;
+    let resolvedKey = quotedKey;
+    let recoverySource = "quoted";
 
     if (quotedKey.remoteJid && quotedKey.id && typeof conn.loadMessage === "function") {
         for (const jid of [quotedKey.remoteJid, quotedKey.remoteJidAlt].filter(Boolean)) {
@@ -62,6 +64,10 @@ async function vvResolveMessage(conn, quoted) {
                 const stored = await conn.loadMessage(jid, quotedKey.id);
                 if (stored?.message) {
                     original = stored.message;
+                    // Use the exact key paired with the stored ciphertext/media.
+                    // Reconstructed quote keys can have the wrong fromMe/participant fields.
+                    resolvedKey = stored.key || quotedKey;
+                    recoverySource = "store";
                     break;
                 }
             } catch (error) {
@@ -72,7 +78,12 @@ async function vvResolveMessage(conn, quoted) {
 
     original ||= quoted?.fakeObj?.message;
     original ||= quoted?.type ? { [quoted.type]: quoted[quoted.type] } : null;
-    return { target: vvUnwrap(original), key: quotedKey };
+    const target = vvUnwrap(original);
+    // Log only presence/type metadata; never print mediaKey or any encryption material.
+    console.log(
+        `[vv] recovery source=${recoverySource} supported=${Boolean(target)} type=${target?.innerType || "none"} mediaKey=${Boolean(target?.mediaMsg?.mediaKey)} url=${Boolean(target?.mediaMsg?.url)} directPath=${Boolean(target?.mediaMsg?.directPath)} exactMessageKey=${resolvedKey === quotedKey ? "quoted" : "stored"}`
+    );
+    return { target, key: resolvedKey };
 }
 
 async function vvDownload(conn, resolved) {
