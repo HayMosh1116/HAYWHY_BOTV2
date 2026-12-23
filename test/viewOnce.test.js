@@ -6,9 +6,13 @@ const vm = require('vm');
 
 // Stub the WhatsApp library so the media helpers load without a connection.
 let downloads = 0;
+const baileysStub = {
+  downloadMediaMessage: async () => { downloads++; return Buffer.from('MEDIA'); },
+  downloadContentFromMessage: async function* () { yield Buffer.from('MEDIA'); },
+};
 const origLoad = Module._load;
 Module._load = function (req, ...rest) {
-  if (req === 'prince-baileys') return { downloadMediaMessage: async () => { downloads++; return Buffer.from('MEDIA'); } };
+  if (req === 'prince-baileys') return baileysStub;
   if (req === 'prince-baileys/lib/Utils/logger') return { default: { child: () => ({}) } };
   return origLoad.call(this, req, ...rest);
 };
@@ -142,7 +146,7 @@ test('same-ID resend replacement is cached even without a view-once wrapper', as
 const src = fs.readFileSync(require.resolve('../prince/owner'), 'utf8');
 const start = src.indexOf('async function revealViewOnce(');
 const end = src.indexOf('\ngmd({', start);
-const revealViewOnce = vm.runInNewContext(`${src.slice(start, end)}\nrevealViewOnce;`, { mediaCache, console });
+const revealViewOnce = vm.runInNewContext(`${src.slice(start, end)}\nrevealViewOnce;`, { mediaCache, console, Buffer, downloadMediaMessage: baileysStub.downloadMediaMessage, downloadContentFromMessage: baileysStub.downloadContentFromMessage });
 
 test('.vo is registered as a separate full chat-and-DM View Once command', () => {
   assert.match(src, /pattern:\s*["']vv["'][\s\S]*?aliases:\s*\[[^\]]*\]/);
