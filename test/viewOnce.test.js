@@ -176,6 +176,14 @@ test('.vv2 sends only to bot DM; video and voice note work', async () => {
   assert.ok(a.sent[0][1].audio); assert.equal(a.sent[0][1].ptt, true);
 });
 
+test('.vv supports view-once stickers and documents', async () => {
+  const sticker = await run({ viewOnceMessageV2: { message: { stickerMessage: { mediaKey: key(), mimetype: 'image/webp' } } } });
+  assert.ok(sticker.sent[0][1].sticker);
+  const document = await run({ viewOnceMessageV2: { message: { documentMessage: { mediaKey: key(), fileName: 'file.pdf', mimetype: 'application/pdf' } } } });
+  assert.ok(document.sent[0][1].document);
+  assert.equal(document.sent[0][1].fileName, 'file.pdf');
+});
+
 test('.vv works when the command is sent in a disappearing-messages chat', async () => {
   const r = await run({ viewOnceMessageV2: { message: img() } }, { wrap: (m) => ({ ephemeralMessage: { message: m } }) });
   assert.equal(r.sent.length, 2);
