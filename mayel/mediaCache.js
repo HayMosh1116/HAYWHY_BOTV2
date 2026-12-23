@@ -5,19 +5,39 @@
 // from empty media key") and deleted messages lose their link. So we download
 // the media once, as soon as the message arrives, and keep the bytes here.
 
-const { downloadMediaMessage } = require("prince-baileys");
+const { downloadMediaMessage, downloadContentFromMessage } = require("prince-baileys");
 const logger = require("prince-baileys/lib/Utils/logger").default.child({});
 const viewOnceGridFs = require("./viewOnceGridFs");
 
-const TTL_MS = 30 * 60 * 1000; // keep for 30 minutes to limit long-lived buffers
-const MAX_ITEM = 12 * 1024 * 1024; // skip files above 12 MB
-const MAX_TOTAL = 48 * 1024 * 1024; // total in-memory media cap (keep headroom on 512 MB servers)
-const DOWNLOAD_TIMEOUT_MS = 20 * 1000; // never leave recovery waiting forever
-const MAX_PENDING_DOWNLOADS = 2; // prevent bursts of media downloads from starving the WhatsApp socket
+const TTL_MS = 60 * 60 * 1000; // keep for 1 hour
+const MAX_ITEM = 16 * 1024 * 1024; // skip files above 16 MB
+const MAX_TOTAL = 150 * 1024 * 1024; // total memory cap
+const DOWNLOAD_TIMEOUT_MS = 30 * 1000; // never leave recovery waiting forever
 const PERSISTENT_LOAD_TIMEOUT_MS = 1500; // recovery must not wait on an unavailable database
-const VIEW_ONCE_UNAVAILABLE = "⚠️ View-once media unavailable. Keep the linked phone online and resend it.";
+const VIEW_ONCE_UNAVAILABLE = "⚠️ WhatsApp did not deliver this view-once media to the bot (web-class linked devices no longer receive view-once). Re-pair the bot as an Android device, then send a new view-once.";
 
 const MEDIA_TYPES = ["imageMessage", "videoMessage", "audioMessage", "stickerMessage", "documentMessage"];
+
+// Structured view-once tracing. Booleans/lengths/short ids only: never
+// mediaKeys, numbers, JIDs or message content.
+function vvDebug(event, fields = {}) {
+    const parts = Object.entries(fields).map(([k, v]) => `${k}=${v}`);
+    console.log(`[VV-DEBUG] ${event}${parts.length ? " " + parts.join(" ") : ""}`);
+}
+function shortId(id) { return id ? String(id).slice(0, 8) : "none"; }
+function chatType(jid) {
+    const j = String(jid || "");
+    if (j.endsWith("@g.us")) return "group";
+    if (j.endsWith("@lid")) return "lid-dm";
+    if (j.endsWith("@s.whatsapp.net")) return "pn-dm";
+    if (j.endsWith("@broadcast")) return "broadcast";
+    return j ? "other" : "none";
+}
+function mediaKeyLen(media) {
+    const k = media?.mediaKey;
+    if (!k) return 0;
+    return k.length ?? k.byteLength ?? (typeof k === "string" ? k.length : 0);
+}
 
 function isPlaceholderDecryptDetail(detail) {
     const text = String(detail ?? "").trim();
@@ -66,13 +86,22 @@ function getMessageKey(id) {
 }
 // The resend request is sent to the bot's OWN phone. prince-baileys sends it straight to the
 // phone-number address with no repair, so if the stored session with your phone is missing (or
-// lives under the LID address instead) it fails with "No sessions". Rebuild that session first.
+// lives under the LID address instead) it fails with "No sessions". Build that session first
+// ONLY if it is missing: force-rebuilding it on every resend replaces the Signal ratchet, so
+// phone messages already encrypted under the previous session fail with "Bad MAC", arrive as
+// new placeholders, and trigger yet another rebuild + resend loop. A genuine "No sessions"
+// send failure still force-rebuilds once via mayel/selfSession.js.
 const SELF_SESSION_TIMEOUT_MS = 4000;
 async function ensureSelfSession(Prince) {
     let timer;
     try {
         if (typeof Prince?.ensureOwnPhoneSession === "function") {
-            await Prince.ensureOwnPhoneSession({ force: true, reason: "view-once resend" });
+            const jids = [];
+            const pn = Prince.user?.id?.split(":")[0].split("@")[0];
+            const lid = Prince.user?.lid?.split(":")[0].split("@")[0];
+            if (pn) jids.push(pn + "@s.whatsapp.net");
+            if (lid) jids.push(lid + "@lid");
+            await Prince.ensureOwnPhoneSession({ force: false, reason: "view-once resend", jids });
             return;
         }
         if (typeof Prince?.assertSessions !== "function") return;
@@ -80,7 +109,7 @@ async function ensureSelfSession(Prince) {
         if (!id) return;
         const meJid = id.split(":")[0].split("@")[0] + "@s.whatsapp.net";
         await Promise.race([
-            Prince.assertSessions([meJid], true),
+            Prince.assertSessions([meJid], false),
             new Promise((_, reject) => {
                 timer = setTimeout(() => reject(new Error("timed out")), SELF_SESSION_TIMEOUT_MS);
                 timer.unref?.();
@@ -92,6 +121,31 @@ async function ensureSelfSession(Prince) {
     } finally {
         if (timer) clearTimeout(timer);
     }
+}
+
+// Every address form of the same message key: LID/PN participant and chat
+// alternates, so the phone can match whichever form it stored.
+function buildResendKeyVariants(originalKey, key) {
+    const participants = [...new Set([
+        originalKey.participant, originalKey.participantPn, originalKey.participantAlt,
+        key.participant, key.participantPn, key.participantAlt,
+    ].filter(Boolean))];
+    const remotes = [...new Set([
+        originalKey.remoteJid, originalKey.remoteJidAlt, key.remoteJid, key.remoteJidAlt,
+    ].filter(Boolean))];
+    const variants = [];
+    const seen = new Set();
+    for (const remoteJid of remotes) {
+        for (const participant of participants.length ? participants : [undefined]) {
+            const variant = {
+                remoteJid, id: key.id, fromMe: Boolean(originalKey.fromMe),
+                ...(participant ? { participant } : {}),
+            };
+            const sig = JSON.stringify(variant);
+            if (!seen.has(sig)) { seen.add(sig); variants.push(variant); }
+        }
+    }
+    return variants.slice(0, 8);
 }
 
 async function requestPlaceholderResend(Prince, key, options = {}) {
@@ -106,17 +160,32 @@ async function requestPlaceholderResend(Prince, key, options = {}) {
         id: key.id,
         fromMe: Boolean(originalKey.fromMe),
         ...(originalKey.participant ? { participant: originalKey.participant } : {}),
-        ...(originalKey.participantPn ? { participantPn: originalKey.participantPn } : {}),
-        ...(originalKey.participantAlt ? { participantAlt: originalKey.participantAlt } : {}),
-        ...(originalKey.remoteJidAlt ? { remoteJidAlt: originalKey.remoteJidAlt } : {}),
     };
-    const request = Promise.resolve().then(async () => { await ensureSelfSession(Prince); return Prince.requestPlaceholderResend(messageKey); })
+    const request = Promise.resolve().then(async () => {
+        await ensureSelfSession(Prince);
+        // Baileys' requestPlaceholderResend dedupes by id alone (a stale earlier
+        // request silently blocks a fresh one), waits 5s, and sends ONE key.
+        // In LID chats that key's participant/remoteJid may be the LID form the
+        // phone does not store, so it never answers. Send the PDO ourselves
+        // with every address variant of the same message in one request.
+        if (typeof Prince.sendPeerDataOperationMessage === "function") {
+            const variants = buildResendKeyVariants(originalKey, key);
+            const requestId = await Prince.sendPeerDataOperationMessage({
+                placeholderMessageResendRequest: variants.map((messageKey) => ({ messageKey })),
+                peerDataOperationRequestType: 4, // PLACEHOLDER_MESSAGE_RESEND
+            });
+            console.log(`[VV] placeholder resend PDO sent for ${key.id} (${variants.length} key variant(s))`);
+            vvDebug("pdo-sent", { id: shortId(key.id), variants: variants.length, chat: chatType(originalKey.remoteJid), fromMe: Boolean(originalKey.fromMe), hasParticipant: Boolean(originalKey.participant), participantType: chatType(originalKey.participant) });
+            return requestId;
+        }
+        return Prince.requestPlaceholderResend(messageKey);
+    })
         .then((requestId) => requestId === undefined
             ? ({ requested: false, alreadyPending: true })
             : ({ requested: true, requestId }))
         .catch((error) => ({ requested: false, error }));
     resendRequests.set(requestKey, request);
-    request.finally(() => { const timer = setTimeout(() => resendRequests.delete(requestKey), 30000); timer.unref?.(); }).catch(() => {});
+    request.finally(() => { const timer = setTimeout(() => resendRequests.delete(requestKey), 90000); timer.unref?.(); }).catch(() => {});
     return request;
 }
 
@@ -171,14 +240,28 @@ function getContextInfo(message) {
     const visit = (value, depth) => {
         if (!value || typeof value !== "object" || depth > 8 || seen.has(value)) return null;
         seen.add(value);
-        if (value.contextInfo && typeof value.contextInfo === "object") return value.contextInfo;
+        if (value.contextInfo?.stanzaId) return value.contextInfo;
         for (const child of Object.values(value)) {
             const found = visit(child, depth + 1);
             if (found) return found;
         }
         return null;
     };
-    return visit(root, 0);
+    const withStanza = visit(root, 0);
+    if (withStanza) return withStanza;
+    // Fallback: any contextInfo (some shapes carry no stanzaId).
+    const seen2 = new Set();
+    const visitAny = (value, depth) => {
+        if (!value || typeof value !== "object" || depth > 8 || seen2.has(value)) return null;
+        seen2.add(value);
+        if (value.contextInfo && typeof value.contextInfo === "object") return value.contextInfo;
+        for (const child of Object.values(value)) {
+            const found = visitAny(child, depth + 1);
+            if (found) return found;
+        }
+        return null;
+    };
+    return visitAny(root, 0);
 }
 
 // Plain text of a message (conversation / extended text / captions), unwrapped.
@@ -239,14 +322,11 @@ function prefetch(Prince, ms, options = {}) {
         const id = ms?.key?.id;
         if (!id || !ms.message) return Promise.resolve(null);
         const existing = get(id);
-        if (existing) return Promise.resolve(existing);
+        if (existing) { vvDebug("cache-hit", { id: shortId(id), type: existing.type, bytes: existing.buffer?.length || 0 }); return Promise.resolve(existing); }
         if (pending.has(id)) return pending.get(id);
-        if (pending.size >= MAX_PENDING_DOWNLOADS) {
-            note(id, "media caching was skipped because the server is already processing other media downloads");
-            return Promise.resolve(null);
-        }
 
         const { type, media, viewOnce } = unwrapMessage(ms.message);
+        if (viewOnce || type) vvDebug("incoming-media", { id: shortId(id), chat: chatType(ms.key?.remoteJid), fromMe: Boolean(ms.key?.fromMe), type: type || "none", viewOnce, hasMediaKey: hasMediaKey(media), mediaKeyLen: mediaKeyLen(media), hasUrl: Boolean(media?.url), hasDirectPath: Boolean(media?.directPath), fileLength: Number(media?.fileLength || 0), resendPending: isResendPending(id) });
         if (!type || !hasMediaKey(media)) {
             if (type) note(id, "the message reached the bot without its media key (WhatsApp stripped it)");
             return Promise.resolve(null);
@@ -257,12 +337,31 @@ function prefetch(Prince, ms, options = {}) {
             return Promise.resolve(null);
         }
 
-        const download = downloadMediaMessage(
-            { key: ms.key, message: { [type]: media } },
-            "buffer",
-            {},
-            { logger, reuploadRequest: Prince.updateMediaMessage },
-        );
+        const fullMessage = { key: ms.key, message: { [type]: media } };
+        const download = (async () => {
+            // Expired CDN link: ask WhatsApp to re-upload before downloading.
+            if (!media.url && !media.directPath && typeof Prince?.updateMediaMessage === "function") {
+                try { await Prince.updateMediaMessage(fullMessage); } catch (_) {}
+            }
+            try {
+                const buffer = await downloadMediaMessage(
+                    fullMessage, "buffer", {},
+                    { logger, reuploadRequest: Prince.updateMediaMessage },
+                );
+                if (Buffer.isBuffer(buffer) && buffer.length) return buffer;
+                throw new Error("downloadMediaMessage returned an empty buffer");
+            } catch (firstError) {
+                // Stream fallback: decrypt directly from the media object.
+                if (typeof downloadContentFromMessage !== "function") throw firstError;
+                const kind = { imageMessage: "image", videoMessage: "video", audioMessage: "audio", stickerMessage: "sticker", documentMessage: "document" }[type];
+                const stream = await downloadContentFromMessage(media, kind);
+                const chunks = [];
+                for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+                const buffer = Buffer.concat(chunks);
+                if (!buffer.length) throw firstError;
+                return buffer;
+            }
+        })();
         let timer;
         const timeout = new Promise((_, reject) => {
             timer = setTimeout(() => {
@@ -279,6 +378,7 @@ function prefetch(Prince, ms, options = {}) {
                 const entry = { buffer, type, media, ts: Date.now() };
                 notes.delete(id);
                 remember(id, entry);
+                vvDebug("cache-store", { id: shortId(id), type, viewOnce, bytes: buffer.length });
                 if (viewOnce || options.persistViewOnce) {
                     viewOnceGridFs.save(id, entry).catch((error) => {
                         console.warn(`[VIEW-ONCE] GridFS save failed for ${id}: ${error.message}`);
@@ -287,6 +387,7 @@ function prefetch(Prince, ms, options = {}) {
                 return entry;
             })
             .catch((e) => {
+                vvDebug("download-failed", { id: shortId(id), type, viewOnce, error: String(e.message || e).slice(0, 80).replace(/\s+/g, "_") });
                 console.error("Media prefetch failed:", e.message);
                 note(id, `the download failed (${e.message})`);
                 return null;
@@ -303,6 +404,7 @@ function prefetch(Prince, ms, options = {}) {
 async function getOrWait(id) {
     if (pending.has(id)) await pending.get(id);
     const cached = get(id);
+    vvDebug(cached ? "cache-hit" : "cache-miss", { id: shortId(id), source: "getOrWait" });
     if (cached) return cached;
     try {
         let timer;
@@ -314,7 +416,7 @@ async function getOrWait(id) {
             }),
         ]);
         if (timer) clearTimeout(timer);
-        if (stored) return remember(id, stored);
+        if (stored) { vvDebug("cache-hit", { id: shortId(id), source: "gridfs" }); return remember(id, stored); }
     } catch (error) {
         console.warn(`[VIEW-ONCE] GridFS load failed for ${id}: ${error.message}`);
     }
@@ -323,13 +425,23 @@ async function getOrWait(id) {
 
 /** Wait briefly for a placeholder-resend response to arrive as a new upsert. */
 async function waitFor(id, timeoutMs = 8000) {
+    vvDebug("wait-start", { id: shortId(id), timeoutMs, cached: Boolean(get(id)), pending: pending.has(id) });
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-        const entry = await getOrWait(id);
+        const entry = get(id);
         if (entry) return entry;
-        await new Promise((resolve) => setTimeout(resolve, 250));
+        if (pending.has(id)) {
+            await Promise.race([
+                pending.get(id).catch(() => null),
+                new Promise((resolve) => setTimeout(resolve, 250)),
+            ]);
+        } else {
+            await new Promise((resolve) => setTimeout(resolve, 250));
+        }
     }
-    return get(id);
+    const waited = await getOrWait(id);
+    vvDebug("wait-end", { id: shortId(id), found: Boolean(waited) });
+    return waited;
 }
 
 /** Builds a sendMessage payload from a cached entry. */
@@ -346,4 +458,4 @@ function toSendContent(entry, caption) {
     }
 }
 
-module.exports = { prefetch, get, getOrWait, waitFor, requestPlaceholderResend, isResendPending, rememberMessageKey, getMessageKey, unwrapMessage, getContextInfo, getText, hasMediaKey, toSendContent, note, getNote, isPlaceholderDecryptDetail, VIEW_ONCE_UNAVAILABLE };
+module.exports = { vvDebug, shortId, chatType, mediaKeyLen, buildResendKeyVariants, prefetch, get, getOrWait, waitFor, requestPlaceholderResend, isResendPending, rememberMessageKey, getMessageKey, unwrapMessage, getContextInfo, getText, hasMediaKey, toSendContent, note, getNote, isPlaceholderDecryptDetail, VIEW_ONCE_UNAVAILABLE };

@@ -1,156 +1,224 @@
-const test = require("node:test");
-const assert = require("node:assert/strict");
-const Module = require("module");
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const Module = require('module');
+const fs = require('fs');
+const vm = require('vm');
 
-const registrations = [];
-let downloadMode = "success";
-let streamCalls = 0;
-const baileysStub = {
-    downloadMediaMessage: async () => {
-        if (downloadMode === "fail") throw new Error("primary download failed");
-        return Buffer.from("MEDIA");
-    },
-    downloadContentFromMessage: async function* () {
-        streamCalls++;
-        yield Buffer.from("STREAM");
-    },
+// Stub the WhatsApp library so the media helpers load without a connection.
+let downloads = 0;
+const origLoad = Module._load;
+Module._load = function (req, ...rest) {
+  if (req === 'prince-baileys') return { downloadMediaMessage: async () => { downloads++; return Buffer.from('MEDIA'); } };
+  if (req === 'prince-baileys/lib/Utils/logger') return { default: { child: () => ({}) } };
+  return origLoad.call(this, req, ...rest);
 };
-const originalLoad = Module._load;
-Module._load = function (request, parent, isMain) {
-    if (request === "../mayel" && parent?.filename?.endsWith("viewonce-plugin.js")) {
-        return { gmd: (meta, handler) => registrations.push({ meta, handler }) };
-    }
-    if (request === "prince-baileys") return baileysStub;
-    return originalLoad.call(this, request, parent, isMain);
-};
+const mediaCache = require('../mayel/mediaCache');
 
-const plugin = require("../prince/viewonce-plugin");
-Module._load = originalLoad;
+const key = () => new Uint8Array([1, 2, 3]);
+const img = (extra = {}) => ({ imageMessage: { mimetype: 'image/jpeg', caption: 'hi', mediaKey: key(), viewOnce: true, ...extra } });
 
-const viewOnceImage = (extra = {}) => ({
-    viewOnceMessageV2: {
-        message: {
-            imageMessage: {
-                mediaKey: Buffer.from([1, 2, 3]),
-                mimetype: "image/jpeg",
-                caption: "original caption",
-                ...extra,
-            },
-        },
-    },
+test('unwraps view-once photo, video and voice note in every wrapper', () => {
+  const cases = [
+    [{ viewOnceMessage: { message: img() } }, 'imageMessage'],
+    [{ viewOnceMessageV2: { message: { videoMessage: { mediaKey: key() } } } }, 'videoMessage'],
+    [{ viewOnceMessageV2Extension: { message: { audioMessage: { ptt: true, mediaKey: key() } } } }, 'audioMessage'],
+    [{ ephemeralMessage: { message: { viewOnceMessageV2: { message: img() } } } }, 'imageMessage'],
+    [{ deviceSentMessage: { message: { viewOnceMessageV2: { message: img() } } } }, 'imageMessage'],
+    [img(), 'imageMessage'], // newer quoted copies: wrapper stripped, viewOnce flag kept
+  ];
+  for (const [msg, type] of cases) {
+    const u = mediaCache.unwrapMessage(msg);
+    assert.equal(u.type, type); assert.equal(u.viewOnce, true);
+  }
 });
 
-test("registers only the supplied vv and vv2 commands and aliases", () => {
-    assert.deepEqual(registrations.map((x) => x.meta.pattern), ["vv2", "vv"]);
-    assert.deepEqual(registrations[0].meta.aliases, ["getvv2", "viewonce2"]);
-    assert.deepEqual(registrations[1].meta.aliases, ["getvv", "viewonce"]);
+test('normal (not view-once) media is still detected as normal', () => {
+  const u = mediaCache.unwrapMessage({ imageMessage: { mediaKey: key() } });
+  assert.equal(u.type, 'imageMessage'); assert.equal(u.viewOnce, false);
+  assert.deepEqual(Object.keys(mediaCache.toSendContent({ buffer: Buffer.from('x'), type: 'imageMessage', media: {} })), ['image', 'caption', 'mimetype']);
 });
 
-test("unwraps V1, V2, V2 extension, ephemeral and document-caption wrappers", () => {
-    const cases = [
-        [{ viewOnceMessage: { message: { videoMessage: { viewOnce: true } } } }, "videoMessage"],
-        [viewOnceImage(), "imageMessage"],
-        [{ viewOnceMessageV2Extension: { message: { audioMessage: { viewOnce: true, ptt: true } } } }, "audioMessage"],
-        [{ ephemeralMessage: { message: viewOnceImage() } }, "imageMessage"],
-        [{ documentWithCaptionMessage: { message: { viewOnceMessageV2: { message: { documentMessage: { viewOnce: true } } } } } }, "documentMessage"],
-        [{ viewOnceMessageV2: { message: { stickerMessage: { viewOnce: true } } } }, "stickerMessage"],
-    ];
-    for (const [message, expected] of cases) {
-        const actual = plugin.vvUnwrap(message);
-        assert.equal(actual.innerType, expected);
-        assert.equal(actual.isViewOnce, true);
-    }
+test('reply data is found through disappearing-message and caption wrappers', () => {
+  const ctx = { stanzaId: 'Q1', quotedMessage: img() };
+  assert.equal(mediaCache.getContextInfo({ ephemeralMessage: { message: { extendedTextMessage: { text: '.vv', contextInfo: ctx } } } }), ctx);
+  assert.equal(mediaCache.getContextInfo({ videoMessage: { caption: '.vv', contextInfo: ctx } }), ctx);
+  assert.equal(mediaCache.getContextInfo({ deviceSentMessage: { message: { messageContextInfo: { contextInfo: ctx } } } }), ctx);
+  assert.equal(mediaCache.getText({ ephemeralMessage: { message: { extendedTextMessage: { text: 'wow' } } } }), 'wow');
 });
 
-test("rejects ordinary media that is not marked view-once", () => {
-    const actual = plugin.vvUnwrap({ imageMessage: { mimetype: "image/jpeg" } });
-    assert.equal(actual.isViewOnce, false);
+test('voice notes are re-sent as voice notes', () => {
+  const c = mediaCache.toSendContent({ buffer: Buffer.from('a'), type: 'audioMessage', media: { ptt: true } });
+  assert.equal(c.ptt, true); assert.ok(c.audio);
 });
 
-test("resolves the full stored original and tries the alternate LID JID", async () => {
-    const calls = [];
-    const conn = {
-        loadMessage: async (jid, id) => {
-            calls.push([jid, id]);
-            if (jid === "123@lid") return { message: viewOnceImage() };
-            return null;
-        },
-    };
-    const resolved = await plugin.vvResolveMessage(conn, {
-        fakeObj: { key: { remoteJid: "group@g.us", remoteJidAlt: "123@lid", id: "MSG-1" } },
-    });
-    assert.equal(resolved.target.innerType, "imageMessage");
-    assert.deepEqual(calls, [["group@g.us", "MSG-1"], ["123@lid", "MSG-1"]]);
+test('placeholder resend preserves group participant and requests the phone', async () => {
+  let received;
+  const result = await mediaCache.requestPlaceholderResend({
+    requestPlaceholderResend: async (key) => { received = key; return 'REQ-1'; }
+  }, { remoteJid: 'group@g.us', id: 'P2', fromMe: false, participant: 'sender@s.whatsapp.net' });
+  assert.equal(result.requested, true);
+  assert.equal(result.requestId, 'REQ-1');
+  assert.deepEqual(received, {
+    remoteJid: 'group@g.us', id: 'P2', fromMe: false,
+    participant: 'sender@s.whatsapp.net'
+  });
+});
+test('tracks a pending placeholder resend by message id', async () => {
+  const result = await mediaCache.requestPlaceholderResend({
+    requestPlaceholderResend: async () => 'REQ-PENDING'
+  }, { remoteJid: 'chat@s.whatsapp.net', id: 'PENDING-1', fromMe: false });
+  assert.equal(result.requested, true);
+  assert.equal(mediaCache.isResendPending('PENDING-1'), true);
+  assert.equal(mediaCache.isResendPending('OTHER'), false);
 });
 
-test("downloads through the stream fallback when downloadMediaMessage fails", async () => {
-    downloadMode = "fail";
-    streamCalls = 0;
-    const resolved = {
-        key: { remoteJid: "chat@s.whatsapp.net", id: "MSG-2" },
-        target: plugin.vvUnwrap(viewOnceImage()),
-    };
-    const result = await plugin.vvDownload({
-        updateMediaMessage: async () => {},
-    }, resolved);
-    assert.equal(result.buffer.toString(), "STREAM");
-    assert.equal(streamCalls, 1);
-    downloadMode = "success";
+test('recognizes alternate WhatsApp placeholder/decrypt failure details', () => {
+  for (const detail of [
+    '',
+    'No matching sessions found for message',
+    'No session found',
+    'Bad MAC',
+    'could not decrypt message',
+    'message absent from node',
+  ]) assert.equal(mediaCache.isPlaceholderDecryptDetail(detail), true, detail);
+  assert.equal(mediaCache.isPlaceholderDecryptDetail('ordinary delivery warning'), false);
 });
 
-test(".vv sends back to the same chat and quotes the command", async () => {
-    const command = registrations.find((x) => x.meta.pattern === "vv");
-    const sent = [];
-    const mek = {
-        key: { remoteJid: "group@g.us", participant: "owner@s.whatsapp.net" },
-        message: { extendedTextMessage: { contextInfo: {
-            stanzaId: "VIEW-1",
-            participant: "sender@s.whatsapp.net",
-            quotedMessage: viewOnceImage(),
-        } } },
-    };
-    const conn = { sendMessage: async (...args) => sent.push(args) };
-    const conText = { mek, sender: "owner@s.whatsapp.net", isSuperUser: true, reply: async () => {} };
-    await command.handler("group@g.us", conn, conText);
-    assert.equal(sent.length, 1);
-    assert.equal(sent[0][0], "group@g.us");
-    assert.equal(sent[0][1].image.toString(), "MEDIA");
-    assert.equal(sent[0][1].caption, "original caption");
-    assert.equal(sent[0][2].quoted, mek);
+test('deduplicates same-chat placeholder resend requests', async () => {
+  let calls = 0;
+  const Prince = { requestPlaceholderResend: async () => { calls++; return 'REQ-DEDUPE'; } };
+  const k = { remoteJid: 'dedupe@s.whatsapp.net', id: 'DEDUPE-1' };
+  const [a, b] = await Promise.all([
+    mediaCache.requestPlaceholderResend(Prince, k),
+    mediaCache.requestPlaceholderResend(Prince, k),
+  ]);
+  assert.equal(calls, 1);
+  assert.deepEqual(a, b);
 });
 
-test(".vv2 sends privately to the command sender without quoting", async () => {
-    const command = registrations.find((x) => x.meta.pattern === "vv2");
-    const sent = [];
-    const mek = {
-        key: { remoteJid: "group@g.us", participant: "owner@s.whatsapp.net" },
-        message: { extendedTextMessage: { contextInfo: {
-            stanzaId: "VIEW-2",
-            participant: "sender@s.whatsapp.net",
-            quotedMessage: viewOnceImage(),
-        } } },
-    };
-    const conn = { sendMessage: async (...args) => sent.push(args) };
-    const conText = { mek, sender: "owner@s.whatsapp.net", isSuperUser: true, reply: async () => {} };
-    await command.handler("group@g.us", conn, conText);
-    assert.equal(sent.length, 1);
-    assert.equal(sent[0][0], "owner@s.whatsapp.net");
-    assert.equal(sent[0][1].image.toString(), "MEDIA");
-    assert.deepEqual(sent[0][2], {});
+test('preserves the original LID placeholder key for later recovery', async () => {
+  let received;
+  const id = 'LID-KEY-1';
+  mediaCache.rememberMessageKey(id, {
+    remoteJid: '22729554178085@lid', id, participant: 'sender@s.whatsapp.net',
+  });
+  await mediaCache.requestPlaceholderResend({
+    requestPlaceholderResend: async (key) => { received = key; return 'REQ-LID'; },
+  }, { remoteJid: '2349122761580@s.whatsapp.net', id });
+  assert.equal(received.remoteJid, '22729554178085@lid');
+  assert.equal(received.participant, 'sender@s.whatsapp.net');
 });
 
-test("blocks non-owner use without downloading or sending media", async () => {
-    const command = registrations.find((x) => x.meta.pattern === "vv");
-    let sent = 0;
-    let replied = "";
-    const conn = { sendMessage: async () => { sent++; } };
-    const conText = {
-        mek: { message: {} },
-        sender: "not-owner@s.whatsapp.net",
-        isSuperUser: false,
-        reply: async (message) => { replied = message; },
-    };
-    await command.handler("chat@s.whatsapp.net", conn, conText);
-    assert.match(replied, /owner only/i);
-    assert.equal(sent, 0);
+test('placeholder resend does not force-rebuild the own-phone session (Bad MAC loop)', async () => {
+  let ensureArgs;
+  const Prince = {
+    ensureOwnPhoneSession: async (args) => { ensureArgs = args; return true; },
+    requestPlaceholderResend: async () => 'REQ-NOFORCE',
+  };
+  const result = await mediaCache.requestPlaceholderResend(Prince, { remoteJid: 'chat@s.whatsapp.net', id: 'NOFORCE-1' });
+  assert.equal(result.requested, true);
+  assert.equal(ensureArgs.force, false);
+});
+
+test('forced recovery retry does not reuse the previous local resend promise', async () => {
+  let calls = 0;
+  const Prince = { requestPlaceholderResend: async () => `REQ-${++calls}` };
+  const key = { remoteJid: 'retry@s.whatsapp.net', id: 'RETRY-1' };
+  await mediaCache.requestPlaceholderResend(Prince, key);
+  await mediaCache.requestPlaceholderResend(Prince, key, { force: true });
+  assert.equal(calls, 2);
+});
+
+test('empty placeholder (no media key) is not downloaded and is explained', async () => {
+  const before = downloads;
+  const r = await mediaCache.prefetch({}, { key: { id: 'P1' }, message: { viewOnceMessageV2: { message: { imageMessage: {} } } } });
+  assert.equal(r, null); assert.equal(downloads, before);
+  assert.match(mediaCache.getNote('P1'), /without its media key/);
+});
+
+test('same-ID resend replacement is cached even without a view-once wrapper', async () => {
+  const id = 'RESEND-REPLACEMENT-1';
+  await mediaCache.requestPlaceholderResend({
+    requestPlaceholderResend: async () => 'REQ-REPLACEMENT',
+  }, { remoteJid: 'replacement@s.whatsapp.net', id });
+  const entry = await mediaCache.prefetch({}, {
+    key: { remoteJid: 'replacement@s.whatsapp.net', id },
+    message: { imageMessage: { mediaKey: key(), mimetype: 'image/jpeg' } },
+  }, { persistViewOnce: true });
+  assert.ok(entry);
+  assert.equal(mediaCache.get(id), entry);
+});
+
+// Run the real .vv / .vv2 reveal function from prince/owner.js.
+const src = fs.readFileSync(require.resolve('../prince/owner'), 'utf8');
+const start = src.indexOf('async function revealViewOnce(');
+const end = src.indexOf('\ngmd({', start);
+const revealViewOnce = vm.runInNewContext(`${src.slice(start, end)}\nrevealViewOnce;`, { mediaCache, console });
+
+function run(quoted, { id = 'Q' + Math.random(), wrap = (m) => m, targets = (c, s) => [c, s] } = {}) {
+  const sent = []; const replies = []; const reacts = [];
+  const mek = { message: wrap({ extendedTextMessage: { text: '.vv', contextInfo: { stanzaId: id, quotedMessage: quoted } } }) };
+  const Prince = { user: { id: '2348000000000:5@s.whatsapp.net' }, sendMessage: async (j, c) => sent.push([j, c]) };
+  return revealViewOnce(Prince, { mek, from: 'chat@g.us', reply: async (t) => replies.push(t), react: async (e) => reacts.push(e), botName: 'BOT', isSuperUser: true }, targets)
+    .then(() => ({ sent, replies, reacts }));
+}
+
+test('.vv reveals a view-once photo to chat and bot DM with a clean caption', async () => {
+  const r = await run({ viewOnceMessageV2: { message: img() } });
+  assert.deepEqual(r.sent.map((s) => s[0]), ['chat@g.us', '2348000000000@s.whatsapp.net']);
+  assert.equal(r.sent[0][1].caption, 'hi\n\n> *REVEALED BY BOT*');
+  assert.deepEqual(r.reacts, ['✅']);
+});
+
+test('.vv2 sends only to bot DM; video and voice note work', async () => {
+  const v = await run({ viewOnceMessageV2: { message: { videoMessage: { mediaKey: key() } } } }, { targets: (_c, s) => [s] });
+  assert.equal(v.sent.length, 1); assert.ok(v.sent[0][1].video);
+  const a = await run({ viewOnceMessageV2Extension: { message: { audioMessage: { ptt: true, mediaKey: key() } } } });
+  assert.ok(a.sent[0][1].audio); assert.equal(a.sent[0][1].ptt, true);
+});
+
+test('.vv works when the command is sent in a disappearing-messages chat', async () => {
+  const r = await run({ viewOnceMessageV2: { message: img() } }, { wrap: (m) => ({ ephemeralMessage: { message: m } }) });
+  assert.equal(r.sent.length, 2);
+});
+
+test('.vv on an empty placeholder says so and sends nothing', async () => {
+  mediaCache.note('EMPTY', 'the message reached the bot but WhatsApp could not decrypt it (absent from node)');
+  const r = await run({ viewOnceMessageV2: { message: { imageMessage: {} } } }, { id: 'EMPTY' });
+  assert.equal(r.sent.length, 0);
+  assert.equal(r.replies[0], mediaCache.VIEW_ONCE_UNAVAILABLE);
+});
+
+test('.vv rejects non-media replies', async () => {
+  const r = await run({ conversation: 'text' });
+  assert.equal(r.sent.length, 0); assert.match(r.replies[0], /not a supported View Once/);
+});
+
+test('.vv rejects ordinary media that is not marked View Once', async () => {
+  const r = await run({ imageMessage: { mediaKey: key(), mimetype: 'image/jpeg' } });
+  assert.equal(r.sent.length, 0);
+  assert.match(r.replies[0], /not marked as View Once/);
+});
+
+test('placeholder resend sends PDO with LID/PN key variants, bypassing library dedupe', async () => {
+  let pdo;
+  const Prince = {
+    user: { id: '2348000000000:5@s.whatsapp.net', lid: '12345678901234:5@lid' },
+    ensureOwnPhoneSession: async (args) => { assert.equal(args.force, false); assert.equal(args.jids.length, 2); return true; },
+    sendPeerDataOperationMessage: async (msg) => { pdo = msg; return 'PDO-1'; },
+    requestPlaceholderResend: async () => { throw new Error('library path must not be used'); },
+  };
+  const result = await mediaCache.requestPlaceholderResend(Prince, {
+    remoteJid: 'group@g.us', id: 'VAR-1', fromMe: false,
+    participant: '99988877766655@lid', participantPn: '2348012345678@s.whatsapp.net',
+  }, { force: true });
+  assert.equal(result.requested, true);
+  assert.equal(pdo.peerDataOperationRequestType, 4);
+  const parts = pdo.placeholderMessageResendRequest.map((r) => r.messageKey.participant);
+  assert.ok(parts.includes('99988877766655@lid'));
+  assert.ok(parts.includes('2348012345678@s.whatsapp.net'));
+  for (const r of pdo.placeholderMessageResendRequest) {
+    assert.equal(r.messageKey.id, 'VAR-1');
+    assert.equal('participantPn' in r.messageKey, false);
+  }
 });

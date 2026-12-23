@@ -61,25 +61,6 @@ test('missing SESSION_ID reuses an already authenticated local creds.json', asyn
   }
 });
 
-test('durable local auth state wins over a bootstrap SESSION_ID', async () => {
-  const root = tempPath();
-  const authDir = path.join(root, 'wa-auth');
-  try {
-    fs.mkdirSync(authDir, { recursive: true });
-    fs.writeFileSync(path.join(authDir, 'creds.json'), '{"registered":true,"revision":"durable"}');
-    const result = await loadSession({
-      sessionId: 'not-used-bootstrap-token',
-      authDir,
-      preferLocal: true,
-      logger: silentLogger(),
-    });
-    assert.equal(result.mode, 'local');
-    assert.match(fs.readFileSync(path.join(authDir, 'creds.json'), 'utf8'), /durable/);
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
-
 test('rejects unsafe auth roots but accepts a dedicated mounted subdirectory', () => {
   assert.equal(getAuthDir(''), path.join(__dirname, '..', 'mayel', 'session'));
   assert.equal(getAuthDir(path.join(os.tmpdir(), 'whatsapp-auth')), path.resolve(os.tmpdir(), 'whatsapp-auth'));

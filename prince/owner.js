@@ -1,7 +1,8 @@
 const { gmd, commands, config, getContextInfo, uploadToImgBB, getSetting, setSetting } = require("../mayel");
 const fs = require("fs");
 const fsA = require('node:fs');
-const { S_WHATSAPP_NET } = require("prince-baileys");
+const { S_WHATSAPP_NET, downloadMediaMessage } = require("prince-baileys");
+const mediaCache = require("../mayel/mediaCache");
 const Jimp = require("jimp");
 const path = require("path");
 const { exec, spawn } = require('node:child_process');
@@ -1907,5 +1908,169 @@ gmd({
   }
 });
 
-// Register the standalone .vv / .vv2 implementation supplied in the ZIP.
-require("./viewonce-plugin");
+
+// Shared view-once reveal used by .vv / .wow / .vv2.
+// Prefer the original-message cache because WhatsApp may strip mediaKey
+// from quoted view-once messages. Fall back only when the quoted key remains.
+async function revealViewOnce(Prince, conText, targets) {
+    const { mek, reply, react, botName, isSuperUser } = conText;
+    if (!isSuperUser) return reply("❌ Owner Only Command!");
+
+    const ctx = mediaCache.getContextInfo(mek.message)
+        || mediaCache.getContextInfo(conText.quotedMsg)
+        || mediaCache.getContextInfo(conText.quoted)
+        || {};
+    const quotedId = ctx.stanzaId || ctx.messageId || ctx.quotedMessage?.key?.id;
+    if (!quotedId) {
+        return reply("❌ Please reply directly to a View Once image, video, or audio message.");
+    }
+
+    const unwrapped = ctx.quotedMessage ? mediaCache.unwrapMessage(ctx.quotedMessage) : null;
+    mediaCache.vvDebug("reveal-start", { id: mediaCache.shortId(quotedId), chat: mediaCache.chatType(conText.from), quotedPayload: Boolean(ctx.quotedMessage), quotedType: unwrapped?.type || "none", quotedViewOnce: Boolean(unwrapped?.viewOnce), quotedHasMediaKey: unwrapped ? mediaCache.hasMediaKey(unwrapped.media) : false, quotedMediaKeyLen: mediaCache.mediaKeyLen(unwrapped?.media), hasParticipant: Boolean(ctx.participant), participantType: mediaCache.chatType(ctx.participant), cached: Boolean(mediaCache.get(quotedId)), resendPending: mediaCache.isResendPending(quotedId) });
+    if (unwrapped?.type && !["imageMessage", "videoMessage", "audioMessage", "stickerMessage", "documentMessage"].includes(unwrapped.type)) {
+        return reply("❌ The quoted message is not a supported View Once image, video, audio, sticker, or document.");
+    }
+    if (ctx.quotedMessage && !unwrapped?.type && !mediaCache.get(quotedId)) {
+        return reply("❌ The quoted message is not a supported View Once image, video, or audio.");
+    }
+
+    const selfJid = Prince.user?.id
+        ? Prince.user.id.split(":")[0].split("@")[0] + "@s.whatsapp.net"
+        : null;
+    const isQuotedFromMe = Boolean(
+        ctx.participant && (
+            ctx.participant === selfJid ||
+            ctx.participant === Prince.user?.id ||
+            (Prince.user?.lid && ctx.participant.split(":")[0] === Prince.user.lid.split(":")[0])
+        )
+    );
+
+    try {
+        let entry = await mediaCache.getOrWait(quotedId);
+
+        // Ordinary media (not marked View Once, nothing cached/persisted for
+        // it) is not a view-once reveal.
+        if (!entry && unwrapped?.type && !unwrapped.viewOnce
+            && !mediaCache.isResendPending(quotedId) && !mediaCache.getNote(quotedId)) {
+            return reply("❌ That media is not marked as View Once.");
+        }
+
+        // Original-message lookup: the store keeps the message as it arrived,
+        // with its mediaKey, while the quoted copy often has the key stripped.
+        // Try the chat JID and its LID/PN alternate.
+        if (!entry && typeof Prince.loadMessage === "function") {
+            for (const jid of [ctx.remoteJid, ctx.remoteJidAlt, conText.from].filter(Boolean)) {
+                try {
+                    const stored = await Prince.loadMessage(jid, quotedId);
+                    const original = stored?.message ? mediaCache.unwrapMessage(stored.message) : null;
+                    if (original?.type && mediaCache.hasMediaKey(original.media)) {
+                        entry = await mediaCache.prefetch(Prince, {
+                            key: stored.key || { remoteJid: jid, id: quotedId, participant: ctx.participant, fromMe: isQuotedFromMe },
+                            message: { [original.type]: original.media },
+                        }, { persistViewOnce: true });
+                        if (entry) break;
+                    }
+                } catch (error) {
+                    console.warn(`[VV] stored-message lookup failed: ${error?.message || error}`);
+                }
+            }
+        }
+
+        // Try direct download first if the quoted message still carries a mediaKey
+        if (!entry && unwrapped && mediaCache.hasMediaKey(unwrapped.media)) {
+            entry = await mediaCache.prefetch(Prince, {
+                key: {
+                    remoteJid: conText.from,
+                    id: quotedId,
+                    participant: ctx.participant,
+                    fromMe: isQuotedFromMe,
+                },
+                message: { [unwrapped.type]: unwrapped.media },
+            }, { persistViewOnce: true });
+        }
+
+        // Fall back to PDO placeholder resend from primary phone
+        if (!entry) {
+            const storedKey = mediaCache.getMessageKey(quotedId) || {};
+            const resendKey = {
+                remoteJid: storedKey.remoteJid || ctx.remoteJid || conText.from,
+                id: quotedId,
+                fromMe: storedKey.fromMe ?? isQuotedFromMe,
+                participant: storedKey.participant || ctx.participant,
+                participantPn: storedKey.participantPn || ctx.participantPn,
+                participantAlt: storedKey.participantAlt || ctx.participantAlt,
+                remoteJidAlt: storedKey.remoteJidAlt || ctx.remoteJidAlt,
+            };
+            // The phone can take a while to answer a placeholder resend, and
+            // sometimes ignores the first request. Ask, wait, ask once more.
+            for (const waitMs of [10000]) {
+                const outcome = await mediaCache.requestPlaceholderResend(Prince, resendKey, { force: true })
+                    .then((r) => {
+                        console.log(`[VV] resend request for ${quotedId}: requested=${!!r?.requested} alreadyPending=${!!r?.alreadyPending}${r?.error ? ` error=${r.error.message || r.error}` : ''}`);
+                        return r;
+                    })
+                    .catch((e) => {
+                        console.warn(`[VV] resend request threw for ${quotedId}: ${e?.message || e}`);
+                        return null;
+                    });
+                if (!outcome?.requested && !outcome?.alreadyPending) break;
+                entry = await mediaCache.waitFor(quotedId, waitMs);
+                if (entry) break;
+            }
+        }
+
+        if (!entry) {
+            mediaCache.vvDebug("reveal-failed", { id: mediaCache.shortId(quotedId), chat: mediaCache.chatType(conText.from), cached: Boolean(mediaCache.get(quotedId)), quotedType: unwrapped?.type || "none", quotedHasMediaKey: unwrapped ? mediaCache.hasMediaKey(unwrapped.media) : false, resendPending: mediaCache.isResendPending(quotedId), note: String(mediaCache.getNote(quotedId) || "none").slice(0, 80).replace(/\s+/g, "_") });
+            console.warn(
+                `[VV] reveal failed id=${quotedId} chat=${conText.from}` +
+                ` cached=${!!mediaCache.get(quotedId)}` +
+                ` quotedPayload=${!!ctx.quotedMessage}` +
+                ` quotedType=${unwrapped?.type || 'none'}` +
+                ` quotedHasMediaKey=${unwrapped ? mediaCache.hasMediaKey(unwrapped.media) : false}` +
+                ` resendPending=${mediaCache.isResendPending(quotedId)}` +
+                ` reason=${mediaCache.getNote(quotedId) || 'no note'}`
+            );
+            await reply(mediaCache.VIEW_ONCE_UNAVAILABLE);
+            return;
+        }
+
+        const mediaType = entry.type || unwrapped?.type;
+        const caption = (mediaType === "audioMessage" || mediaType === "stickerMessage")
+            ? undefined
+            : `${entry.media?.caption ? entry.media.caption + "\n\n" : ""}> *REVEALED BY ${botName || "HAYWHY MDX"}*`;
+        const content = mediaCache.toSendContent(entry, caption);
+
+        const sent = new Set();
+        for (const target of targets(conText.from, selfJid)) {
+            if (!target || sent.has(target)) continue;
+            sent.add(target);
+            await Prince.sendMessage(target, content);
+        }
+        mediaCache.vvDebug("reveal-success", { id: mediaCache.shortId(quotedId), type: mediaType, bytes: entry.buffer?.length || 0, targets: sent.size });
+        await react("✅");
+    } catch (error) {
+        mediaCache.vvDebug("reveal-error", { id: mediaCache.shortId(quotedId), error: String(error?.message || error).slice(0, 80).replace(/\s+/g, "_") });
+        console.error("View-once reveal error:", error);
+        await react("❌");
+        return reply(`❌ Couldn't reveal that media: ${error.message || "Unknown error"}`);
+    }
+}
+gmd({
+  pattern: "vv2",
+  aliases: ["‎2", "reveal2", "wow2", "lol2"],
+  react: "🙄",
+  category: "owner",
+  description: "Reveal View Once image, video, or audio to bot DM",
+}, async (from, Prince, conText) => {
+    return revealViewOnce(Prince, conText, (_chat, self) => [self]);
+});
+
+gmd({
+  pattern: "vv",
+  aliases: ["‎", "reveal", "wow", "lol"],
+  react: "🙄",
+  category: "owner",
+  description: "Reveal View Once image, video, or audio in chat and bot DM",
+}, async (from, Prince, conText) => {
+    return revealViewOnce(Prince, conText, (chat, self) => [chat, self]);
+});

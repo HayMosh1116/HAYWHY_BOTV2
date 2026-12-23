@@ -1,6 +1,6 @@
-const DEFAULT_MAX_MESSAGES = 3000;
-const DEFAULT_MAX_CHATS = 1500;
-const DEFAULT_MAX_CONTACTS = 3000;
+const DEFAULT_MAX_MESSAGES = 10000;
+const DEFAULT_MAX_CHATS = 5000;
+const DEFAULT_MAX_CONTACTS = 10000;
 
 function positiveLimit(value, fallback) {
   return Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;

@@ -649,7 +649,13 @@ async function startPrince() {
         const princeSock = {
             version,
             logger: createLibLogger(),
-            browser: ["HAYWHY_APEX", "safari", "1.0.0"],
+            // Phone-class Android companion: since Nov 2026 WhatsApp withholds
+            // view-once media from web-class (Safari/Chrome) linked devices,
+            // delivering only an empty placeholder the phone will not resend.
+            // browser[1] maps to DeviceProps PlatformType ANDROID_PHONE at
+            // pairing time, so this takes effect on the NEXT pairing; an
+            // existing web-class session must be re-paired to receive view-once.
+            browser: ["Android", "android_phone", "13"],
             auth: {
                 creds: state.creds,
                 keys: makeCacheableSignalKeyStore(
@@ -700,18 +706,6 @@ async function startPrince() {
         };
 
         Prince = princeConnect(princeSock);
-        // Expose the in-memory message store to plugins that need to recover
-        // the complete original message (quoted View Once messages can omit mediaKey).
-        // Keep this on the socket so conn.loadMessage(jid, id) resolves the same
-        // records used by Baileys' getMessage retry callback.
-        Prince.loadMessage = async (jid, id) => {
-            try {
-                return store?.loadMessage(jid, id) || null;
-            } catch (error) {
-                console.warn("[STORE] Message lookup failed:", error?.message || error);
-                return null;
-            }
-        };
         // Messages to your own number: use the LID address, rebuild a missing session, queue and retry.
         installOwnerDelivery(Prince);
         // Keep a working encryption session with your own phone, so view-once recovery never fails with "No sessions".
@@ -813,6 +807,9 @@ async function startPrince() {
         };
 
         store.bind(Prince.ev);
+        // Let commands (e.g. .vv/.vv2) fetch the original message as it
+        // arrived, mediaKey intact, instead of the stripped quoted copy.
+        Prince.loadMessage = (jid, id) => (store ? store.loadMessage(jid, id) : null);
 
         const rawGroupMetadata = Prince.groupMetadata.bind(Prince);
         const groupMetaInflight = new Map();
@@ -2165,12 +2162,13 @@ async function startPrince() {
                 } */
             }
         };
-        Prince.ev.on("messages.upsert", async ({ messages = [], type }) => {
+       Prince.ev.on("messages.upsert", async ({ messages = [], type }) => {
             if (typeof thisPrince !== "undefined" && Prince !== thisPrince) return;
             for (const rawMsg of messages || []) {
-                if (typeof mediaCache !== "undefined" && rawMsg?.key?.id && rawMsg?.message) {
+                if (rawMsg?.key?.id && rawMsg?.message) {
                     mediaCache.rememberMessageKey(rawMsg.key.id, rawMsg.key);
                     const unwrapped = mediaCache.unwrapMessage(rawMsg.message);
+                    if (unwrapped.viewOnce) mediaCache.vvDebug("upsert-viewonce", { id: mediaCache.shortId(rawMsg.key.id), upsertType: String(type), chat: mediaCache.chatType(rawMsg.key.remoteJid), fromMe: Boolean(rawMsg.key.fromMe), type: unwrapped.type || "none", hasMediaKey: mediaCache.hasMediaKey(unwrapped.media), mediaKeyLen: mediaCache.mediaKeyLen(unwrapped.media), resendPending: mediaCache.isResendPending(rawMsg.key.id) });
                     if (unwrapped.viewOnce || unwrapped.type) {
                         void mediaCache.prefetch(Prince, rawMsg, { persistViewOnce: unwrapped.viewOnce });
                     }
@@ -2301,6 +2299,7 @@ async function startPrince() {
 
             if (connection === "open") {
                 console.log("✅ Connection Instance is Online");
+                mediaCache.vvDebug("connected", { browser: "Android/android_phone/13", hasLid: Boolean(Prince.user?.lid), hasPn: Boolean(Prince.user?.id) });
                 startInProgress = false;
                 if (connectionStableTimer) clearTimeout(connectionStableTimer);
                 connectionStableTimer = setTimeout(() => {
@@ -2736,6 +2735,12 @@ function scheduleReconnect(requestedDelay = RECONNECT_DELAY) {
 }
 
 setTimeout(async () => {
+    try {
+        await loadSession();
+    } catch (error) {
+        console.error("WhatsApp auth initialization failed; check WA_AUTH_DIR and SESSION_ID if configured:", error?.message || error);
+        return;
+    }
     // Persistent login: one copy at a time. A second copy of the bot (an old deployment,
     // another hosting platform) waits here instead of fighting the first one for the login.
     // WA_LEASE=off disables this check.
@@ -2755,7 +2760,6 @@ setTimeout(async () => {
             console.error("[WA-AUTH] Login lease check unavailable, continuing without it:", error?.message || error);
         }
     }
-    let authResult = null;
     try {
         // RESET_WA_SESSION=<any text>: one-time clean slate. Clears the saved WhatsApp login
         // (local files and the database copy) so the bot can be paired again. It runs once
@@ -2770,10 +2774,7 @@ setTimeout(async () => {
                 console.error("[WA-AUTH] RESET_WA_SESSION failed:", error?.message || error);
             }
         }
-        // Restore the durable per-file snapshot before reading SESSION_ID. The
-        // token is an initial bootstrap snapshot; it must never overwrite newer
-        // Signal keys restored from MongoDB after a dyno restart.
-        authResult = await waAuthPersistence.initialize();
+        const authResult = await waAuthPersistence.initialize();
         console.log(`[WA-AUTH] Auth storage identity: ${waAuthId}; mode: ${authResult?.mode || "unknown"}; revision: ${authResult?.revision ?? 0}.`);
         waAuthPersistence.startReconcileTimer();
     } catch (error) {
@@ -2785,23 +2786,7 @@ setTimeout(async () => {
             console.error("[WA-AUTH] Create a key once with:  node -e \"console.log(require('crypto').randomBytes(32).toString('hex'))\"  and never change it afterwards.");
             return;
         }
-        authResult = { mode: "local-fallback" };
         console.warn("[WA-AUTH] Continuing with the preserved local auth copy; no database restore was applied.");
-    }
-    try {
-        const sessionResult = await loadSession({
-            // A restored/imported durable state is newer than the static
-            // SESSION_ID. Only use SESSION_ID when no local state exists.
-            preferLocal: Boolean(authResult && authResult.mode !== "empty"),
-        });
-        // When this is the first login and SESSION_ID/direct pairing created
-        // the local state, upload the complete initial auth directory now.
-        if (authResult?.mode === "empty" && sessionResult?.mode === "token") {
-            await waAuthPersistence.persist();
-        }
-    } catch (error) {
-        console.error("WhatsApp auth initialization failed; check WA_AUTH_DIR and SESSION_ID if configured:", error?.message || error);
-        return;
     }
     if (!persistenceConfigured) {
         console.warn("[WA-AUTH] WARNING: MONGODB_URI is not set. The WhatsApp login is stored only on this host's disk and is LOST on every redeploy or restart on hosts without a persistent volume. Set MONGODB_URI and WA_AUTH_ENCRYPTION_KEY.");
