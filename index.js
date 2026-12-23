@@ -700,6 +700,18 @@ async function startPrince() {
         };
 
         Prince = princeConnect(princeSock);
+        // Expose the in-memory message store to plugins that need to recover
+        // the complete original message (quoted View Once messages can omit mediaKey).
+        // Keep this on the socket so conn.loadMessage(jid, id) resolves the same
+        // records used by Baileys' getMessage retry callback.
+        Prince.loadMessage = async (jid, id) => {
+            try {
+                return store?.loadMessage(jid, id) || null;
+            } catch (error) {
+                console.warn("[STORE] Message lookup failed:", error?.message || error);
+                return null;
+            }
+        };
         // Messages to your own number: use the LID address, rebuild a missing session, queue and retry.
         installOwnerDelivery(Prince);
         // Keep a working encryption session with your own phone, so view-once recovery never fails with "No sessions".
