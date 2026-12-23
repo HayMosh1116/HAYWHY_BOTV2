@@ -51,7 +51,7 @@ test("unwraps V1, V2, V2 extension, ephemeral and document-caption wrappers", ()
         [{ viewOnceMessage: { message: { videoMessage: { viewOnce: true } } } }, "videoMessage"],
         [viewOnceImage(), "imageMessage"],
         [{ viewOnceMessageV2Extension: { message: { audioMessage: { viewOnce: true, ptt: true } } } }, "audioMessage"],
-        [{ ephemeralMessage: viewOnceImage() }, "imageMessage"],
+        [{ ephemeralMessage: { message: viewOnceImage() } }, "imageMessage"],
         [{ documentWithCaptionMessage: { message: { viewOnceMessageV2: { message: { documentMessage: { viewOnce: true } } } } } }, "documentMessage"],
         [{ viewOnceMessageV2: { message: { stickerMessage: { viewOnce: true } } } }, "stickerMessage"],
     ];
