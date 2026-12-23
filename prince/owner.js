@@ -1,7 +1,7 @@
 const { gmd, commands, config, getContextInfo, uploadToImgBB, getSetting, setSetting } = require("../mayel");
 const fs = require("fs");
 const fsA = require('node:fs');
-const { S_WHATSAPP_NET, downloadMediaMessage, downloadContentFromMessage } = require("prince-baileys");
+const { S_WHATSAPP_NET } = require("prince-baileys");
 const Jimp = require("jimp");
 const path = require("path");
 const { exec, spawn } = require('node:child_process');
