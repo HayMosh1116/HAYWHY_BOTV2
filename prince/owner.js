@@ -1926,8 +1926,8 @@ async function revealViewOnce(Prince, conText, targets) {
     }
 
     const unwrapped = ctx.quotedMessage ? mediaCache.unwrapMessage(ctx.quotedMessage) : null;
-    if (unwrapped?.type && !["imageMessage", "videoMessage", "audioMessage"].includes(unwrapped.type)) {
-        return reply("❌ The quoted message is not a supported View Once image, video, or audio.");
+    if (unwrapped?.type && !["imageMessage", "videoMessage", "audioMessage", "stickerMessage", "documentMessage"].includes(unwrapped.type)) {
+        return reply("❌ The quoted message is not a supported View Once media type.");
     }
     if (ctx.quotedMessage && unwrapped?.type && !unwrapped.viewOnce && !mediaCache.get(quotedId)) {
         return reply("❌ The quoted message is not marked as View Once.");
@@ -2083,7 +2083,7 @@ async function revealViewOnce(Prince, conText, targets) {
 }
 gmd({
   pattern: "vv2",
-  aliases: ["‎2", "reveal2", "wow2", "lol2"],
+  aliases: ["reveal2", "wow2", "lol2", "getvv2", "viewonce2"],
   react: "🙄",
   category: "owner",
   description: "Reveal View Once image, video, or audio to bot DM",
@@ -2093,7 +2093,7 @@ gmd({
 
 gmd({
   pattern: "vv",
-  aliases: ["‎", "reveal", "wow", "lol"],
+  aliases: ["reveal", "wow", "lol", "getvv", "viewonce"],
   react: "🙄",
   category: "owner",
   description: "Reveal View Once image, video, or audio in chat and bot DM",
