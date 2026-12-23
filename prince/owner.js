@@ -1,7 +1,7 @@
 const { gmd, commands, config, getContextInfo, uploadToImgBB, getSetting, setSetting } = require("../mayel");
 const fs = require("fs");
 const fsA = require('node:fs');
-const { S_WHATSAPP_NET, downloadMediaMessage } = require("prince-baileys");
+const { S_WHATSAPP_NET, downloadMediaMessage, downloadContentFromMessage } = require("prince-baileys");
 const mediaCache = require("../mayel/mediaCache");
 const Jimp = require("jimp");
 const path = require("path");
@@ -1950,15 +1950,73 @@ async function revealViewOnce(Prince, conText, targets) {
     try {
         let entry = await mediaCache.getOrWait(quotedId);
 
-        // Try direct download first if the quoted message still carries a mediaKey
+        // Use the full original message when available. Quoted copies can lose media URLs.
+        if (!entry) {
+            let originalMessage = null;
+            const rememberedKey = mediaCache.getMessageKey(quotedId) || {};
+            const lookupJids = [rememberedKey.remoteJid, rememberedKey.remoteJidAlt, ctx.remoteJid, ctx.remoteJidAlt, conText.from]
+                .filter((jid, index, all) => typeof jid === "string" && jid && all.indexOf(jid) === index);
+            if (typeof Prince.loadMessage === "function") {
+                for (const jid of lookupJids) {
+                    try {
+                        const stored = await Prince.loadMessage(jid, quotedId);
+                        if (stored?.message) { originalMessage = stored.message; break; }
+                    } catch (error) {
+                        console.warn("[VV] stored-message lookup failed for " + quotedId + ": " + error.message);
+                    }
+                }
+            }
+            originalMessage ||= ctx.quotedMessage || null;
+            const original = mediaCache.unwrapMessage(originalMessage);
+            const hasDownloadData = original?.type && original.media &&
+                (mediaCache.hasMediaKey(original.media) || original.media.url || original.media.directPath);
+            if (hasDownloadData) {
+                const sourceKey = rememberedKey.remoteJid ? rememberedKey : {
+                    remoteJid: ctx.remoteJid || conText.from, remoteJidAlt: ctx.remoteJidAlt, id: quotedId,
+                    participant: ctx.participant, participantPn: ctx.participantPn, fromMe: isQuotedFromMe,
+                };
+                const fullMessage = {
+                    key: {
+                        remoteJid: sourceKey.remoteJid || conText.from,
+                        remoteJidAlt: sourceKey.remoteJidAlt || ctx.remoteJidAlt,
+                        id: quotedId,
+                        participant: sourceKey.participant || ctx.participant || undefined,
+                        participantPn: sourceKey.participantPn || ctx.participantPn || undefined,
+                        fromMe: Boolean(sourceKey.fromMe ?? isQuotedFromMe),
+                    },
+                    message: { [original.type]: original.media },
+                };
+                if (!original.media.url && !original.media.directPath && original.media.mediaKey && typeof Prince.updateMediaMessage === "function") {
+                    try { await Prince.updateMediaMessage(fullMessage); }
+                    catch (error) { console.warn("[VV] media re-upload failed for " + quotedId + ": " + error.message); }
+                }
+                let downloadError = "";
+                try {
+                    const buffer = await downloadMediaMessage(fullMessage, "buffer", {}, { reuploadRequest: Prince.updateMediaMessage, logger: console });
+                    if (buffer?.length) entry = { buffer, type: original.type, media: original.media, ts: Date.now() };
+                    else downloadError = "downloadMediaMessage returned an empty buffer";
+                } catch (error) { downloadError = "downloadMediaMessage: " + error.message; }
+                if (!entry && typeof downloadContentFromMessage === "function") {
+                    try {
+                        const mediaStream = await downloadContentFromMessage(original.media, original.type.replace("Message", ""));
+                        const chunks = [];
+                        for await (const chunk of mediaStream) chunks.push(chunk);
+                        const buffer = Buffer.concat(chunks);
+                        if (buffer.length) entry = { buffer, type: original.type, media: original.media, ts: Date.now() };
+                        else downloadError += " | content stream returned an empty buffer";
+                    } catch (error) { downloadError += " | content stream: " + error.message; }
+                }
+                if (!entry && downloadError) {
+                    mediaCache.note(quotedId, downloadError);
+                    console.warn("[VV] direct media recovery failed for " + quotedId + ": " + downloadError);
+                }
+            }
+        }
+
+        // Keep the existing cache prefetch path as another recovery option.
         if (!entry && unwrapped && mediaCache.hasMediaKey(unwrapped.media)) {
             entry = await mediaCache.prefetch(Prince, {
-                key: {
-                    remoteJid: conText.from,
-                    id: quotedId,
-                    participant: ctx.participant,
-                    fromMe: isQuotedFromMe,
-                },
+                key: { remoteJid: conText.from, id: quotedId, participant: ctx.participant, fromMe: isQuotedFromMe },
                 message: { [unwrapped.type]: unwrapped.media },
             }, { persistViewOnce: true });
         }
