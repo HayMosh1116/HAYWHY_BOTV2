@@ -312,6 +312,7 @@ const {
 const PORT = process.env.PORT || 5000;
 const { isProtectedDeveloperAsync } = require("./mayel/developerProtection");
 const { createMessageDeduplicator, extractMessageText } = require("./mayel/messageDispatch");
+const { isGroupAdmin } = require("./mayel/groupAdmin");
 const incomingMessageDeduplicator = createMessageDeduplicator();
 let reconnectAppendWindow = null;
 const { createWaAuthPersistence } = require("./mayel/waAuthPersistence");
@@ -1491,9 +1492,13 @@ async function startPrince() {
                     (p) => p.id === senderLid || p.pn === senderLid,
                 );
                 sender = founds?.pn || founds?.id || sendr;
-                isBotAdmin =
-                    groupAdmins.includes(standardizeJid(botId)) ||
-                    groupSuperAdmins.includes(standardizeJid(botId));
+                // A linked account can appear as PN or LID in metadata; match all
+                // verified aliases, not only Prince.user.id, when checking bot rights.
+                isBotAdmin = isGroupAdmin(groupInfo.participants, [
+                    Prince.user?.id,
+                    Prince.user?.lid,
+                    botId,
+                ]);
                 isSuperAdmin = groupSuperAdmins.includes(sender);
                 isAdmin = groupAdmins.includes(sender) || isSuperAdmin;
             }
