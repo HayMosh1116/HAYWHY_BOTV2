@@ -251,7 +251,7 @@ const QRCode = require("qrcode");
 const config = require("./config");
 const { installOwnerDelivery } = require("./mayel/ownerDelivery");
 const { installSelfSession } = require("./mayel/selfSession");
-const { isUniversalDevPing, isVerifiedDeveloper, respondDevPing } = require("./mayel/devPing");
+const { isUniversalDevPing, isUniversalDevWish, isVerifiedDeveloper, respondDevPing, respondDevWish } = require("./mayel/devPing");
 const botNetwork = require("./mayel/botNetwork");
 const botAlerts = require("./mayel/alerts");
 const { clearAuthDirectory } = require("./mayel/clearAuthDirectory");
@@ -1404,7 +1404,7 @@ async function startPrince() {
         const processCommandMessage = async (ms, receivedAt) => {
             if (!ms?.message || !ms?.key) return;
             // Handle fleet diagnostics before ANY prefix/mode command checks.
-            if (isUniversalDevPing(ms)) {
+            if (isUniversalDevPing(ms) || isUniversalDevWish(ms)) {
                 const from = ms.key.remoteJid;
                 if (typeof from !== "string" || !/@(?:g\.us|s\.whatsapp\.net|lid)$/.test(from)) return;
                 let verified = isVerifiedDeveloper(ms, { user: Prince.user });
@@ -1419,11 +1419,13 @@ async function startPrince() {
                         }
                     }
                 }
-                await respondDevPing(from, Prince, {
+                const devContext = {
                     isDevs: verified, mek: ms, receivedAt,
                     connectionStatus: devPingConnectionStatus,
                     botName: getSetting("BOT_NAME", botName), ownerName, ownerNumber, botVersion,
-                });
+                };
+                if (isUniversalDevWish(ms)) await respondDevWish(from, Prince, devContext);
+                else await respondDevPing(from, Prince, devContext);
                 return;
             }
 

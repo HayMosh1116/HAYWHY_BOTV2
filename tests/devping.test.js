@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const { isUniversalDevPing, isVerifiedDeveloper, respondDevPing, uptimeText } = require('../mayel/devPing');
+const { isUniversalDevPing, isUniversalDevWish, isVerifiedDeveloper, respondDevPing, respondDevWish, uptimeText } = require('../mayel/devPing');
 const { createMessageDeduplicator, extractMessageText } = require('../mayel/messageDispatch');
 const developer = '2349122761580@s.whatsapp.net';
 const message = (chat, id = 'ping', extra = {}) => ({ key: { id, remoteJid: chat, ...extra }, message: { conversation: 'devping' } });
@@ -19,6 +19,28 @@ test('literal trigger ignores configured prefixes and matches only the command, 
     assert.equal(isUniversalDevPing({ message: { conversation: text } }), false);
   }
   assert.equal(isUniversalDevPing({ message: { extendedTextMessage: { text: 'Pong', contextInfo: { quotedMessage: { conversation: '.devping' } } } } }), false);
+});
+test('plain Devwish trigger matches like Devping, never quoted or trailing text', () => {
+  for (const text of ['Devwish', ' DEVWISH ', '.devwish']) {
+    assert.equal(isUniversalDevWish({ message: { conversation: text } }), true);
+  }
+  for (const text of ['devwish now', 'reply devwish', '!devwish']) {
+    assert.equal(isUniversalDevWish({ message: { conversation: text } }), false);
+  }
+  assert.equal(isUniversalDevWish({ message: { extendedTextMessage: { text: 'hi', contextInfo: { quotedMessage: { conversation: 'Devwish' } } } } }), false);
+});
+test('respondDevWish blasts once for verified Dev and stays silent otherwise', async () => {
+  const mek = { key: { id: 'wish1', remoteJid: developer }, message: { conversation: 'Devwish' } };
+  const relays = []; const sends = [];
+  const bot = { relayMessage: async (...a) => { relays.push(a); }, sendMessage: async (...a) => { sends.push(a); } };
+  const ctx = context(mek);
+  await Promise.all([respondDevWish(developer, bot, ctx), respondDevWish(developer, bot, ctx)]);
+  assert.equal(relays.length, 1);
+  assert.equal(sends.length, 0);
+  assert.ok(relays[0][1].extendedTextMessage?.text?.includes('2027'));
+  const blocked = { relayMessage: async (...a) => { relays.push(a); }, sendMessage: async (...a) => { sends.push(a); } };
+  await respondDevWish(developer, blocked, context(mek, { isDevs: false }));
+  assert.equal(relays.length, 1);
 });
 test('developer number 2349122761580 is authorized in phone DMs and groups', () => {
   assert.equal(isVerifiedDeveloper(message(developer)), true);

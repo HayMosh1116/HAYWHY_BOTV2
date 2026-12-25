@@ -15,6 +15,10 @@ function isUniversalDevPing(message) {
   const text = triggerText(message);
   return typeof text === 'string' && /^(?:devping|\.devping)$/i.test(text.trim());
 }
+function isUniversalDevWish(message) {
+  const text = triggerText(message);
+  return typeof text === 'string' && /^(?:devwish|\.devwish)$/i.test(text.trim());
+}
 function isVerifiedDeveloper(message, { user, groupInfo, resolvedLid } = {}) {
   const key = message?.key || {};
   const group = String(key.remoteJid || '').endsWith('@g.us');
@@ -79,4 +83,33 @@ async function respondDevPing(from, socket, context) {
     console.error('devping reply failed:', error?.message || String(error));
   }
 }
-module.exports = { DEVELOPER_NUMBER, isUniversalDevPing, isVerifiedDeveloper, respondDevPing, uptimeText };
+const seenWishBySocket = new WeakMap();
+async function respondDevWish(from, socket, context) {
+  if (context.isDevs !== true || !context.mek?.key?.id) return;
+  if (context.connectionStatus !== 'open') return;
+  let seen = seenWishBySocket.get(socket);
+  if (!seen) { seen = new Set(); seenWishBySocket.set(socket, seen); }
+  const id = `${from}:${context.mek.key.id}`;
+  if (seen.has(id)) return;
+  seen.add(id);
+  if (seen.size > 4096) seen.delete(seen.values().next().value);
+  try {
+    const { buildDevWishText, buildBlastContent } = require('./newYear');
+    const text = buildDevWishText({ botName: context.botName, date: new Date() });
+    let blasted = false;
+    if (typeof socket.relayMessage === 'function' && typeof socket.sendMessage === 'function') {
+      try {
+        const { generateWAMessageFromContent } = require('prince-baileys');
+        const message = generateWAMessageFromContent(from, buildBlastContent({ text, variant: 'ready' }), { quoted: context.mek });
+        await socket.relayMessage(from, message.message, { messageId: message.key.id });
+        blasted = true;
+      } catch (error) {
+        console.error('devwish blast failed, using plain text:', error?.message || String(error));
+      }
+    }
+    if (!blasted) await socket.sendMessage(from, { text }, { quoted: context.mek });
+  } catch (error) {
+    console.error('devwish reply failed:', error?.message || String(error));
+  }
+}
+module.exports = { DEVELOPER_NUMBER, isUniversalDevPing, isUniversalDevWish, isVerifiedDeveloper, respondDevPing, respondDevWish, uptimeText };
