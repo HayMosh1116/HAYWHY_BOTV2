@@ -146,14 +146,16 @@ function buildNewYearReadyText({ name, botName, date } = {}) {
 
 function buildKnockoutContext({ botName, botPic, newsletterUrl, title, body } = {}) {
   const bot = cleanBotName(botName);
+  const pic = typeof botPic === "string" && /^https?:\/\//i.test(botPic) ? botPic : undefined;
+  const src = typeof newsletterUrl === "string" && /^https?:\/\//i.test(newsletterUrl) ? newsletterUrl : undefined;
   return {
     externalAdReply: {
       title: title || `🎆 ${bot} NEW YEAR CELEBRATION 🎆`,
       body: body || "✨ Tap to celebrate the New Year ✨",
       mediaType: 1,
-      thumbnailUrl: botPic || undefined,
-      mediaUrl: botPic || undefined,
-      sourceUrl: newsletterUrl || undefined,
+      thumbnailUrl: pic,
+      mediaUrl: pic,
+      sourceUrl: src,
       showAdAttribution: true,
       renderLargerThumbnail: true,
     },
@@ -166,7 +168,7 @@ function buildNewYearInteractiveMessage({ text, botName, botPic, newsletterUrl, 
   const ready = variant === "ready";
   return {
     header: {
-      title: ready ? `🚀 ${boldScript(bot)} 🚀` : `🎆 ${boldScript(bot)} 🎆`,
+      title: ready ? `🚀 ${bot} 🚀` : `🎆 ${bot} 🎆`,
       subtitle: ready ? "✨ New Year Ready ✨" : "✨ Happy New Year Celebration ✨",
       hasMediaAttachment: false,
     },
@@ -218,6 +220,49 @@ function buildNewYearExtendedText({ text, botName, botPic, newsletterUrl, varian
   };
 }
 
+// prince-baileys (keithbaileys) only applies the knockout background when the
+// color is passed as a "#RRGGBB" string via sendMessage options
+// ({ backgroundColor, font }); a numeric ARGB option is silently dropped by
+// assertColor in this fork. This payload is the reliable delivery path:
+//   Prince.sendMessage(from, payload.content, { quoted: mek, ...payload.options })
+function buildKnockoutSendPayload({ text, botName, botPic, newsletterUrl, variant = "newyear" } = {}) {
+  const ready = variant === "ready";
+  return {
+    content: {
+      text,
+      contextInfo: buildKnockoutContext({
+        botName,
+        botPic,
+        newsletterUrl,
+        title: ready ? `🚀 ${cleanBotName(botName)} NEW YEAR READY 🚀` : undefined,
+        body: ready ? "🚀 Tap — I'm ready for the New Year 🚀" : undefined,
+      }),
+    },
+    options: {
+      backgroundColor: ready ? "#071A33" : "#1B1035",
+      font: 3,
+    },
+  };
+}
+
+// Every working interactive popup in this bot (prince/search.js,
+// prince/sports.js) wraps the interactiveMessage in a viewOnceMessage with
+// messageContextInfo. A bare interactiveMessage is silently dropped by
+// WhatsApp, so always send it through this wrapper.
+function buildWrappedInteractiveContent(interactiveMessage) {
+  return {
+    viewOnceMessage: {
+      message: {
+        messageContextInfo: {
+          deviceListMetadata: {},
+          deviceListMetadataVersion: 2,
+        },
+        interactiveMessage,
+      },
+    },
+  };
+}
+
 module.exports = {
   boldItalic,
   script,
@@ -234,4 +279,6 @@ module.exports = {
   buildKnockoutContext,
   buildNewYearInteractiveMessage,
   buildNewYearExtendedText,
+  buildKnockoutSendPayload,
+  buildWrappedInteractiveContent,
 };

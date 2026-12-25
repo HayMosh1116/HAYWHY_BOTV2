@@ -1,6 +1,38 @@
 const { gmd } = require("../mayel");
-const { buildNewYearText, buildNewYearReadyText, buildNewYearInteractiveMessage, buildNewYearExtendedText } = require("../mayel/newYear");
+const {
+  buildNewYearText,
+  buildNewYearReadyText,
+  buildNewYearInteractiveMessage,
+  buildKnockoutSendPayload,
+  buildWrappedInteractiveContent,
+} = require("../mayel/newYear");
 const { generateWAMessageFromContent } = require("prince-baileys");
+
+// Sends the New Year celebration so it actually shows on WhatsApp:
+// 1. Knockout background text via sendMessage { backgroundColor: "#RRGGBB", font }
+//    — the only path this Baileys fork applies a background blast to.
+// 2. Interactive popup card wrapped in viewOnceMessage (the format used by
+//    the working search/sports popups; a bare interactiveMessage is dropped).
+// 3. Plain text fallback so the fancy text always appears even if both fail.
+async function sendCelebration({ from, Prince, mek, text, botName, botPic, newsletterUrl, botFooter, variant, logTag }) {
+  const payload = buildKnockoutSendPayload({ text, botName, botPic, newsletterUrl, variant });
+  await Prince.sendMessage(from, payload.content, { quoted: mek, ...payload.options });
+
+  if (typeof Prince?.relayMessage === "function") {
+    try {
+      const message = generateWAMessageFromContent(
+        from,
+        buildWrappedInteractiveContent(
+          buildNewYearInteractiveMessage({ text, botName, botPic, newsletterUrl, botFooter, variant }),
+        ),
+        { quoted: mek },
+      );
+      await Prince.relayMessage(from, message.message, { messageId: message.key.id });
+    } catch (error) {
+      console.error(`[${logTag}] Popup card failed after knockout text:`, error?.message || error);
+    }
+  }
+}
 
 gmd({
   pattern: "newyear",
@@ -20,35 +52,11 @@ gmd({
       date: new Date(),
     });
 
-    let sent = false;
-    if (typeof Prince?.relayMessage === "function") {
-      try {
-        const message = generateWAMessageFromContent(
-          from,
-          {
-            interactiveMessage: buildNewYearInteractiveMessage({
-              text,
-              botName,
-              botPic,
-              newsletterUrl,
-              botFooter,
-            }),
-          },
-          { quoted: mek },
-        );
-        await Prince.relayMessage(from, message.message, { messageId: message.key.id });
-        sent = true;
-      } catch (error) {
-        console.error("[NEWYEAR] Interactive popup failed, using knockout text fallback:", error?.message || error);
-      }
-    }
-
-    if (!sent) {
-      await Prince.sendMessage(
-        from,
-        buildNewYearExtendedText({ text, botName, botPic, newsletterUrl }),
-        { quoted: mek },
-      );
+    try {
+      await sendCelebration({ from, Prince, mek, text, botName, botPic, newsletterUrl, botFooter, variant: "newyear", logTag: "NEWYEAR" });
+    } catch (error) {
+      console.error("[NEWYEAR] Knockout/popup send failed, using plain text fallback:", error?.message || error);
+      await Prince.sendMessage(from, { text }, { quoted: mek });
     }
 
     await react?.("🥳");
@@ -77,36 +85,11 @@ gmd({
       date: new Date(),
     });
 
-    let sent = false;
-    if (typeof Prince?.relayMessage === "function") {
-      try {
-        const message = generateWAMessageFromContent(
-          from,
-          {
-            interactiveMessage: buildNewYearInteractiveMessage({
-              text,
-              botName,
-              botPic,
-              newsletterUrl,
-              botFooter,
-              variant: "ready",
-            }),
-          },
-          { quoted: mek },
-        );
-        await Prince.relayMessage(from, message.message, { messageId: message.key.id });
-        sent = true;
-      } catch (error) {
-        console.error("[NEWYRADDY] Interactive popup failed, using knockout text fallback:", error?.message || error);
-      }
-    }
-
-    if (!sent) {
-      await Prince.sendMessage(
-        from,
-        buildNewYearExtendedText({ text, botName, botPic, newsletterUrl, variant: "ready" }),
-        { quoted: mek },
-      );
+    try {
+      await sendCelebration({ from, Prince, mek, text, botName, botPic, newsletterUrl, botFooter, variant: "ready", logTag: "NEWYRADDY" });
+    } catch (error) {
+      console.error("[NEWYRADDY] Knockout/popup send failed, using plain text fallback:", error?.message || error);
+      await Prince.sendMessage(from, { text }, { quoted: mek });
     }
 
     await react?.("🥳");

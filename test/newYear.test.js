@@ -14,6 +14,8 @@ const {
   buildKnockoutContext,
   buildNewYearInteractiveMessage,
   buildNewYearExtendedText,
+  buildKnockoutSendPayload,
+  buildWrappedInteractiveContent,
 } = require("../mayel/newYear");
 
 test("Unicode fancy font helpers convert ASCII letters", () => {
@@ -85,6 +87,7 @@ test("knockout payload builders include background ad reply and buttons", () => 
     botFooter: "Powered by HAYWHY",
   });
   assert.equal(interactive.body.text, text);
+  assert.equal(interactive.header.title, "🎆 HAYWHY_APEX 🎆");
   assert.equal(interactive.contextInfo.externalAdReply.renderLargerThumbnail, true);
   assert.equal(interactive.nativeFlowMessage.buttons.length, 2);
   assert.match(interactive.nativeFlowMessage.buttons[0].buttonParamsJson, /cta_url|Celebrate/);
@@ -102,4 +105,29 @@ test("knockout payload builders include background ad reply and buttons", () => 
 
   const context = buildKnockoutContext({ botName: "HAYWHY_APEX" });
   assert.match(context.externalAdReply.title, /HAYWHY_APEX/);
+});
+
+test("knockout send payload uses string backgroundColor so Baileys applies the blast", () => {
+  const payload = buildKnockoutSendPayload({
+    text: "hello",
+    botName: "HAYWHY_APEX",
+    botPic: "https://example.com/bot.jpg",
+    newsletterUrl: "https://whatsapp.com/channel/test",
+  });
+  assert.equal(payload.content.text, "hello");
+  assert.equal(payload.options.backgroundColor, "#1B1035");
+  assert.equal(payload.options.font, 3);
+  assert.equal(payload.content.contextInfo.externalAdReply.renderLargerThumbnail, true);
+
+  const ready = buildKnockoutSendPayload({ text: "ready", botName: "HAYWHY_APEX", variant: "ready" });
+  assert.equal(ready.options.backgroundColor, "#071A33");
+  assert.match(ready.content.contextInfo.externalAdReply.title, /NEW YEAR READY/);
+});
+
+test("wrapped interactive content matches the working search/sports popup format", () => {
+  const interactive = buildNewYearInteractiveMessage({ text: "hi", botName: "HAYWHY_APEX" });
+  const wrapped = buildWrappedInteractiveContent(interactive);
+  assert.deepEqual(Object.keys(wrapped), ["viewOnceMessage"]);
+  assert.equal(wrapped.viewOnceMessage.message.messageContextInfo.deviceListMetadataVersion, 2);
+  assert.equal(wrapped.viewOnceMessage.message.interactiveMessage, interactive);
 });
