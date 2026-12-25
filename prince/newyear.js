@@ -91,13 +91,13 @@ gmd({
   react: "✨",
   description: "Short getting-ready New Year wish with WhatsApp background blast",
 }, async (from, Prince, conText) => {
-  const { mek, reply, react, q, pushName, botName } = conText || {};
+  const { mek, reply, react, q, pushName, botName, ownerName } = conText || {};
   try {
     await react?.("✨");
 
     const suppliedName = String(q || "").trim().slice(0, 32);
     const text = buildDevWishText({
-      name: suppliedName || pushName,
+      name: suppliedName || ownerName || pushName,
       botName,
       date: new Date(),
     });

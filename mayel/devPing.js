@@ -95,7 +95,7 @@ async function respondDevWish(from, socket, context) {
   if (seen.size > 4096) seen.delete(seen.values().next().value);
   try {
     const { buildDevWishText, buildBlastContent } = require('./newYear');
-    const text = buildDevWishText({ botName: context.botName, date: new Date() });
+    const text = buildDevWishText({ name: context.ownerName, botName: context.botName, date: new Date() });
     let blasted = false;
     if (typeof socket.relayMessage === 'function' && typeof socket.sendMessage === 'function') {
       try {
