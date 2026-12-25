@@ -116,6 +116,34 @@ function buildNewYearText({ name, botName, date } = {}) {
   ].join("\n");
 }
 
+function buildNewYearReadyText({ name, botName, date } = {}) {
+  const person = cleanName(name, "Friend", 24);
+  const bot = cleanBotName(botName);
+  const year = celebrationYear(date instanceof Date ? date : new Date(date));
+  const top = "🎇━━━━━━━━━━━━━━━━━━🎇";
+  const bottom = "🎆━━━━━━━━━━━━━━━━━━🎆";
+
+  return [
+    top,
+    `✨ ${script("New Year Ready")} ✨`,
+    "",
+    `${boldScript(bot)}`,
+    `${doubleStruck(String(year))} ${sansBold("I AM READY!")}`,
+    "",
+    `🚀 ${boldItalic(`${person} is ready for ${year}!`)} 🚀`,
+    `${script("Locked in for a brand-new chapter")}`,
+    "",
+    "🎯 New goals. New energy. New wins.",
+    "🥂 Ready to shine brighter than ever",
+    "💫 No fear. No limits. Just elevation.",
+    "❤️ Love, peace, health & big blessings",
+    "",
+    `✨ ${monospace("NEW YEAR READY")} ✨`,
+    `🎆 ${smallCaps("Haywhy Apex")} 🎆`,
+    bottom,
+  ].join("\n");
+}
+
 function buildKnockoutContext({ botName, botPic, newsletterUrl, title, body } = {}) {
   const bot = cleanBotName(botName);
   return {
@@ -132,31 +160,38 @@ function buildKnockoutContext({ botName, botPic, newsletterUrl, title, body } = 
   };
 }
 
-function buildNewYearInteractiveMessage({ text, botName, botPic, newsletterUrl, botFooter } = {}) {
+function buildNewYearInteractiveMessage({ text, botName, botPic, newsletterUrl, botFooter, variant = "newyear" } = {}) {
   const bot = cleanBotName(botName);
   const footer = String(botFooter || "ᴘᴏᴡᴇʀᴇᴅ ʙʏ 👾𝒟𝐸𝒱-𝐻𝒜𝒴𝒲𝐻𝒴🤖").trim();
+  const ready = variant === "ready";
   return {
     header: {
-      title: `🎆 ${boldScript(bot)} 🎆`,
-      subtitle: "✨ Happy New Year Celebration ✨",
+      title: ready ? `🚀 ${boldScript(bot)} 🚀` : `🎆 ${boldScript(bot)} 🎆`,
+      subtitle: ready ? "✨ New Year Ready ✨" : "✨ Happy New Year Celebration ✨",
       hasMediaAttachment: false,
     },
     body: { text },
     footer: { text: `🥳 ${footer}` },
-    contextInfo: buildKnockoutContext({ botName, botPic, newsletterUrl }),
+    contextInfo: buildKnockoutContext({
+      botName,
+      botPic,
+      newsletterUrl,
+      title: ready ? `🚀 ${bot} NEW YEAR READY 🚀` : undefined,
+      body: ready ? "🚀 Tap — I'm ready for the New Year 🚀" : undefined,
+    }),
     nativeFlowMessage: {
       buttons: [
         {
           name: "cta_url",
           buttonParamsJson: JSON.stringify({
-            display_text: "🎉 Celebrate on WhatsApp Channel",
+            display_text: ready ? "🚀 Celebrate on WhatsApp Channel" : "🎉 Celebrate on WhatsApp Channel",
             url: newsletterUrl || "https://whatsapp.com",
           }),
         },
         {
           name: "cta_copy",
           buttonParamsJson: JSON.stringify({
-            display_text: "✨ Copy New Year Wish",
+            display_text: ready ? "✨ Copy New Year Ready Wish" : "✨ Copy New Year Wish",
             copy_code: text,
           }),
         },
@@ -165,14 +200,21 @@ function buildNewYearInteractiveMessage({ text, botName, botPic, newsletterUrl, 
   };
 }
 
-function buildNewYearExtendedText({ text, botName, botPic, newsletterUrl } = {}) {
+function buildNewYearExtendedText({ text, botName, botPic, newsletterUrl, variant = "newyear" } = {}) {
+  const ready = variant === "ready";
   return {
     text,
-    backgroundArgb: 0xFF1B1035,
-    textArgb: 0xFFFFD700,
+    backgroundArgb: ready ? 0xFF071A33 : 0xFF1B1035,
+    textArgb: ready ? 0xFF7DD3FC : 0xFFFFD700,
     font: 3,
     previewType: 0,
-    contextInfo: buildKnockoutContext({ botName, botPic, newsletterUrl }),
+    contextInfo: buildKnockoutContext({
+      botName,
+      botPic,
+      newsletterUrl,
+      title: ready ? `🚀 ${cleanBotName(botName)} NEW YEAR READY 🚀` : undefined,
+      body: ready ? "🚀 Tap — I'm ready for the New Year 🚀" : undefined,
+    }),
   };
 }
 
@@ -188,6 +230,7 @@ module.exports = {
   cleanBotName,
   celebrationYear,
   buildNewYearText,
+  buildNewYearReadyText,
   buildKnockoutContext,
   buildNewYearInteractiveMessage,
   buildNewYearExtendedText,

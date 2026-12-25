@@ -10,6 +10,7 @@ const {
   smallCaps,
   celebrationYear,
   buildNewYearText,
+  buildNewYearReadyText,
   buildKnockoutContext,
   buildNewYearInteractiveMessage,
   buildNewYearExtendedText,
@@ -37,6 +38,41 @@ test("New Year text uses next year and celebration emojis", () => {
   assert.match(text, /🥂/);
   assert.match(text, /𝓗𝓐𝓨𝓦𝓗𝓨_𝓐𝓟𝓔𝓧/);
   assert.match(text, /ʜᴀʏᴡʜʏ ᴀᴘᴇx/);
+});
+
+test("New Year Ready text and knockout payload use the ready variant", () => {
+  const text = buildNewYearReadyText({
+    name: "Ibrahim",
+    botName: "HAYWHY_APEX",
+    date: new Date("2026-12-25T10:00:00Z"),
+  });
+  assert.match(text, /2027/);
+  assert.match(text, /🚀/);
+  assert.match(text, /𝓗𝓐𝓨𝓦𝓗𝓨_𝓐𝓟𝓔𝓧/);
+  assert.match(text, /ʜᴀʏᴡʜʏ ᴀᴘᴇx/);
+
+  const interactive = buildNewYearInteractiveMessage({
+    text,
+    botName: "HAYWHY_APEX",
+    botPic: "https://example.com/bot.jpg",
+    newsletterUrl: "https://whatsapp.com/channel/test",
+    botFooter: "Powered by HAYWHY",
+    variant: "ready",
+  });
+  assert.match(interactive.header.subtitle, /New Year Ready/);
+  assert.match(interactive.contextInfo.externalAdReply.title, /NEW YEAR READY/);
+  assert.equal(interactive.contextInfo.externalAdReply.renderLargerThumbnail, true);
+  assert.match(interactive.nativeFlowMessage.buttons[1].buttonParamsJson, /Copy New Year Ready Wish/);
+
+  const extended = buildNewYearExtendedText({
+    text,
+    botName: "HAYWHY_APEX",
+    botPic: "https://example.com/bot.jpg",
+    newsletterUrl: "https://whatsapp.com/channel/test",
+    variant: "ready",
+  });
+  assert.equal(extended.backgroundArgb, 0xFF071A33);
+  assert.equal(extended.textArgb, 0xFF7DD3FC);
 });
 
 test("knockout payload builders include background ad reply and buttons", () => {
