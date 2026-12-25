@@ -16,6 +16,7 @@ const {
   buildNewYearExtendedText,
   buildKnockoutSendPayload,
   buildWrappedInteractiveContent,
+  buildBlastContent,
 } = require("../mayel/newYear");
 
 test("Unicode fancy font helpers convert ASCII letters", () => {
@@ -130,4 +131,17 @@ test("wrapped interactive content matches the working search/sports popup format
   assert.deepEqual(Object.keys(wrapped), ["viewOnceMessage"]);
   assert.equal(wrapped.viewOnceMessage.message.messageContextInfo.deviceListMetadataVersion, 2);
   assert.equal(wrapped.viewOnceMessage.message.interactiveMessage, interactive);
+});
+
+test("blast content carries valid WhatsApp background colors and font", () => {
+  const blast = buildBlastContent({ text: "hello", variant: "newyear" });
+  assert.equal(blast.extendedTextMessage.text, "hello");
+  assert.equal(blast.extendedTextMessage.backgroundArgb, 0xFF1B1035);
+  assert.equal(blast.extendedTextMessage.textArgb, 0xFFFFD700);
+  assert.equal(blast.extendedTextMessage.font, 1);
+  assert.equal(blast.extendedTextMessage.contextInfo, undefined);
+
+  const ready = buildBlastContent({ text: "ready", variant: "ready" });
+  assert.equal(ready.extendedTextMessage.backgroundArgb, 0xFF071A33);
+  assert.equal(ready.extendedTextMessage.textArgb, 0xFF7DD3FC);
 });

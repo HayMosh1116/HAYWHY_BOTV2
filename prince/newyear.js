@@ -2,43 +2,29 @@ const { gmd } = require("../mayel");
 const {
   buildNewYearText,
   buildNewYearReadyText,
-  buildNewYearInteractiveMessage,
-  buildKnockoutSendPayload,
-  buildWrappedInteractiveContent,
+  buildBlastContent,
 } = require("../mayel/newYear");
 const { generateWAMessageFromContent } = require("prince-baileys");
 
-// Sends the New Year celebration so it actually shows on WhatsApp:
-// 1. Plain text first — identical to every working command in this bot
-//    (Prince.sendMessage(from, { text }, { quoted: mek })). This guarantees
-//    the fancy text is visible even if WhatsApp rejects the fancy formats.
-// 2. Knockout background copy via sendMessage { backgroundColor, font }.
-// 3. Interactive popup card wrapped in viewOnceMessage (the format used by
-//    the working search/sports popups; a bare interactiveMessage is dropped).
-async function sendCelebration({ from, Prince, mek, text, botName, botPic, newsletterUrl, botFooter, variant, logTag }) {
-  await Prince.sendMessage(from, { text }, { quoted: mek });
-
-  try {
-    const payload = buildKnockoutSendPayload({ text, botName, botPic, newsletterUrl, variant });
-    await Prince.sendMessage(from, payload.content, { quoted: mek, ...payload.options });
-  } catch (error) {
-    console.error(`[${logTag}] Knockout background send failed after plain text:`, error?.message || error);
-  }
-
+// WhatsApp background blast: one extendedTextMessage with backgroundArgb +
+// textArgb + a valid FontType (1 = SYSTEM_TEXT). This is WhatsApp's version
+// of the full-screen laser burst (e.g. iOS "Pew pew") — the whole bubble
+// renders in the blast colors. Sent directly via relayMessage with no extra
+// contextInfo, and a plain-text copy follows as a guaranteed-visible backup.
+async function sendCelebration({ from, Prince, mek, text, variant, logTag }) {
+  let blasted = false;
   if (typeof Prince?.relayMessage === "function") {
     try {
-      const message = generateWAMessageFromContent(
-        from,
-        buildWrappedInteractiveContent(
-          buildNewYearInteractiveMessage({ text, botName, botPic, newsletterUrl, botFooter, variant }),
-        ),
-        { quoted: mek },
-      );
+      const message = generateWAMessageFromContent(from, buildBlastContent({ text, variant }), { quoted: mek });
       await Prince.relayMessage(from, message.message, { messageId: message.key.id });
+      blasted = true;
     } catch (error) {
-      console.error(`[${logTag}] Popup card failed after text:`, error?.message || error);
+      console.error(`[${logTag}] Blast send failed, using plain text:`, error?.message || error);
     }
   }
+
+  await Prince.sendMessage(from, { text }, { quoted: mek });
+  return blasted;
 }
 
 gmd({
@@ -46,9 +32,9 @@ gmd({
   aliases: ["happynewyear", "hny", "newyear2027", "celebrate"],
   category: "fun",
   react: "🎆",
-  description: "Beautiful fancy-font New Year celebration with WhatsApp background pop-up effect",
+  description: "Beautiful fancy-font New Year celebration with WhatsApp background blast",
 }, async (from, Prince, conText) => {
-  const { mek, reply, react, q, pushName, botName, botPic, newsletterUrl, botFooter } = conText || {};
+  const { mek, reply, react, q, pushName, botName } = conText || {};
   try {
     await react?.("🎆");
 
@@ -59,7 +45,7 @@ gmd({
       date: new Date(),
     });
 
-    await sendCelebration({ from, Prince, mek, text, botName, botPic, newsletterUrl, botFooter, variant: "newyear", logTag: "NEWYEAR" });
+    await sendCelebration({ from, Prince, mek, text, variant: "newyear", logTag: "NEWYEAR" });
 
     await react?.("🥳");
   } catch (error) {
@@ -74,9 +60,9 @@ gmd({
   aliases: ["newyearready", "readyfornewyear", "newyrready"],
   category: "fun",
   react: "🚀",
-  description: "New Year Ready fancy-font celebration with WhatsApp knockout background pop-up",
+  description: "New Year Ready fancy-font celebration with WhatsApp background blast",
 }, async (from, Prince, conText) => {
-  const { mek, reply, react, q, pushName, botName, botPic, newsletterUrl, botFooter } = conText || {};
+  const { mek, reply, react, q, pushName, botName } = conText || {};
   try {
     await react?.("🚀");
 
@@ -87,7 +73,7 @@ gmd({
       date: new Date(),
     });
 
-    await sendCelebration({ from, Prince, mek, text, botName, botPic, newsletterUrl, botFooter, variant: "ready", logTag: "NEWYRADDY" });
+    await sendCelebration({ from, Prince, mek, text, variant: "ready", logTag: "NEWYRADDY" });
 
     await react?.("🥳");
   } catch (error) {

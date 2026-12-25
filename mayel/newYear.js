@@ -267,6 +267,26 @@ function buildWrappedInteractiveContent(interactiveMessage) {
   };
 }
 
+// WhatsApp "background blast" bubble (the WhatsApp equivalent of the iOS
+// full-screen laser effect): a single extendedTextMessage carrying
+// backgroundArgb + textArgb + a valid FontType. FontType values in this
+// proto are 0,1,2,6,7,8,9,10 — font 3 does not exist and makes WhatsApp
+// drop the whole message, which is why earlier attempts only reacted.
+// Send directly with generateWAMessageFromContent + relayMessage and NO
+// extra contextInfo, so nothing else can cause a silent drop.
+function buildBlastContent({ text, variant = "newyear" } = {}) {
+  const ready = variant === "ready";
+  return {
+    extendedTextMessage: {
+      text,
+      backgroundArgb: ready ? 0xFF071A33 : 0xFF1B1035,
+      textArgb: ready ? 0xFF7DD3FC : 0xFFFFD700,
+      font: 1,
+      previewType: 0,
+    },
+  };
+}
+
 module.exports = {
   boldItalic,
   script,
@@ -285,4 +305,5 @@ module.exports = {
   buildNewYearExtendedText,
   buildKnockoutSendPayload,
   buildWrappedInteractiveContent,
+  buildBlastContent,
 };
