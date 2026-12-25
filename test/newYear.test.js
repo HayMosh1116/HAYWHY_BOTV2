@@ -11,6 +11,7 @@ const {
   celebrationYear,
   buildNewYearText,
   buildNewYearReadyText,
+  buildDevWishText,
   buildKnockoutContext,
   buildNewYearInteractiveMessage,
   buildNewYearExtendedText,
@@ -144,4 +145,17 @@ test("blast content carries valid WhatsApp background colors and font", () => {
   const ready = buildBlastContent({ text: "ready", variant: "ready" });
   assert.equal(ready.extendedTextMessage.backgroundArgb, 0xFF071A33);
   assert.equal(ready.extendedTextMessage.textArgb, 0xFF7DD3FC);
+});
+
+test("Dev Wish text is short, uses next year, and stays getting-ready themed", () => {
+  const text = buildDevWishText({
+    name: "Ibrahim",
+    botName: "HAYWHY_APEX",
+    date: new Date("2026-12-25T10:00:00Z"),
+  });
+  assert.match(text, /2027/);
+  assert.match(text, /🚀/);
+  assert.match(text, /𝓗𝓐𝓨𝓦𝓗𝓨_𝓐𝓟𝓔𝓧/);
+  assert.match(text, /ʜᴀʏᴡʜʏ ᴀᴘᴇx/);
+  assert.ok(text.split("\n").length <= 8, "Dev Wish should stay short");
 });

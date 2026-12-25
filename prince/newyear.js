@@ -2,6 +2,7 @@ const { gmd } = require("../mayel");
 const {
   buildNewYearText,
   buildNewYearReadyText,
+  buildDevWishText,
   buildBlastContent,
 } = require("../mayel/newYear");
 const { generateWAMessageFromContent } = require("prince-baileys");
@@ -80,5 +81,33 @@ gmd({
     console.error("[NEWYRADDY] Command failed:", error?.message || error);
     await react?.("❌");
     await reply("🚀 New Year Ready! 🚀\n\nLocked in for new goals, new wins and big blessings! 🥳✨");
+  }
+});
+
+gmd({
+  pattern: "devwish",
+  aliases: ["devwishes", "gettingready", "readywish"],
+  category: "fun",
+  react: "✨",
+  description: "Short getting-ready New Year wish with WhatsApp background blast",
+}, async (from, Prince, conText) => {
+  const { mek, reply, react, q, pushName, botName } = conText || {};
+  try {
+    await react?.("✨");
+
+    const suppliedName = String(q || "").trim().slice(0, 32);
+    const text = buildDevWishText({
+      name: suppliedName || pushName,
+      botName,
+      date: new Date(),
+    });
+
+    await sendCelebration({ from, Prince, mek, text, variant: "ready", logTag: "DEVWISH" });
+
+    await react?.("🥳");
+  } catch (error) {
+    console.error("[DEVWISH] Command failed:", error?.message || error);
+    await react?.("❌");
+    await reply("✨ Getting ready for the New Year! ✨\n\nNew energy, new wins — let's go! 🚀");
   }
 });

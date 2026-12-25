@@ -144,6 +144,31 @@ function buildNewYearReadyText({ name, botName, date } = {}) {
   ].join("\n");
 }
 
+const DEV_WISH_LINES = [
+  "Getting ready — new year, new energy! 🚀",
+  "Locked in and ready for the New Year! 🔥",
+  "Warming up for a bigger year ahead! ✨",
+  "Ready, set, New Year — let's go! 🎆",
+  "New year loading… I'm fully ready! 💫",
+];
+
+function buildDevWishText({ name, botName, date } = {}) {
+  const person = cleanName(name, "Friend", 24);
+  const bot = cleanBotName(botName);
+  const year = celebrationYear(date instanceof Date ? date : new Date(date));
+  const line = DEV_WISH_LINES[Math.floor(Math.random() * DEV_WISH_LINES.length)];
+
+  return [
+    `✨ ${script("Dev Wish")} ✨`,
+    `${boldScript(bot)}`,
+    "",
+    `🚀 ${boldItalic(`${person} is getting ready for ${year}!`)} 🚀`,
+    line,
+    "",
+    `🎆 ${smallCaps("Haywhy Apex")} 🎆`,
+  ].join("\n");
+}
+
 function buildKnockoutContext({ botName, botPic, newsletterUrl, title, body } = {}) {
   const bot = cleanBotName(botName);
   const pic = typeof botPic === "string" && /^https?:\/\//i.test(botPic) ? botPic : undefined;
@@ -300,6 +325,8 @@ module.exports = {
   celebrationYear,
   buildNewYearText,
   buildNewYearReadyText,
+  buildDevWishText,
+  DEV_WISH_LINES,
   buildKnockoutContext,
   buildNewYearInteractiveMessage,
   buildNewYearExtendedText,
