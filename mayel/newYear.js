@@ -148,18 +148,22 @@ function buildKnockoutContext({ botName, botPic, newsletterUrl, title, body } = 
   const bot = cleanBotName(botName);
   const pic = typeof botPic === "string" && /^https?:\/\//i.test(botPic) ? botPic : undefined;
   const src = typeof newsletterUrl === "string" && /^https?:\/\//i.test(newsletterUrl) ? newsletterUrl : undefined;
-  return {
-    externalAdReply: {
-      title: title || `🎆 ${bot} NEW YEAR CELEBRATION 🎆`,
-      body: body || "✨ Tap to celebrate the New Year ✨",
-      mediaType: 1,
-      thumbnailUrl: pic,
-      mediaUrl: pic,
-      sourceUrl: src,
-      showAdAttribution: true,
-      renderLargerThumbnail: true,
-    },
+  // Keep this minimal, like the bot's working createContext(): a full
+  // externalAdReply with renderLargerThumbnail + thumbnail URLs is dropped
+  // by WhatsApp when the thumbnail cannot be fetched/validated.
+  const externalAdReply = {
+    title: title || `🎆 ${bot} NEW YEAR CELEBRATION 🎆`,
+    body: body || "✨ Tap to celebrate the New Year ✨",
+    mediaType: 1,
+    showAdAttribution: true,
+    renderLargerThumbnail: false,
   };
+  if (pic) {
+    externalAdReply.thumbnailUrl = pic;
+    externalAdReply.mediaUrl = pic;
+  }
+  if (src) externalAdReply.sourceUrl = src;
+  return { externalAdReply };
 }
 
 function buildNewYearInteractiveMessage({ text, botName, botPic, newsletterUrl, botFooter, variant = "newyear" } = {}) {

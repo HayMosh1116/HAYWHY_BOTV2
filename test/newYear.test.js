@@ -63,7 +63,7 @@ test("New Year Ready text and knockout payload use the ready variant", () => {
   });
   assert.match(interactive.header.subtitle, /New Year Ready/);
   assert.match(interactive.contextInfo.externalAdReply.title, /NEW YEAR READY/);
-  assert.equal(interactive.contextInfo.externalAdReply.renderLargerThumbnail, true);
+  assert.equal(interactive.contextInfo.externalAdReply.renderLargerThumbnail, false);
   assert.match(interactive.nativeFlowMessage.buttons[1].buttonParamsJson, /Copy New Year Ready Wish/);
 
   const extended = buildNewYearExtendedText({
@@ -88,7 +88,7 @@ test("knockout payload builders include background ad reply and buttons", () => 
   });
   assert.equal(interactive.body.text, text);
   assert.equal(interactive.header.title, "🎆 HAYWHY_APEX 🎆");
-  assert.equal(interactive.contextInfo.externalAdReply.renderLargerThumbnail, true);
+  assert.equal(interactive.contextInfo.externalAdReply.renderLargerThumbnail, false);
   assert.equal(interactive.nativeFlowMessage.buttons.length, 2);
   assert.match(interactive.nativeFlowMessage.buttons[0].buttonParamsJson, /cta_url|Celebrate/);
 
@@ -117,7 +117,7 @@ test("knockout send payload uses string backgroundColor so Baileys applies the b
   assert.equal(payload.content.text, "hello");
   assert.equal(payload.options.backgroundColor, "#1B1035");
   assert.equal(payload.options.font, 3);
-  assert.equal(payload.content.contextInfo.externalAdReply.renderLargerThumbnail, true);
+  assert.equal(payload.content.contextInfo.externalAdReply.renderLargerThumbnail, false);
 
   const ready = buildKnockoutSendPayload({ text: "ready", botName: "HAYWHY_APEX", variant: "ready" });
   assert.equal(ready.options.backgroundColor, "#071A33");
