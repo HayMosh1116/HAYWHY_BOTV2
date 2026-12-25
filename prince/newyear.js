@@ -10,21 +10,21 @@ const { generateWAMessageFromContent } = require("prince-baileys");
 // textArgb + a valid FontType (1 = SYSTEM_TEXT). This is WhatsApp's version
 // of the full-screen laser burst (e.g. iOS "Pew pew") — the whole bubble
 // renders in the blast colors. Sent directly via relayMessage with no extra
-// contextInfo, and a plain-text copy follows as a guaranteed-visible backup.
+// contextInfo. Plain text is only a fallback if the blast send itself fails,
+// so users see one clean blast bubble (confirmed in user recording).
 async function sendCelebration({ from, Prince, mek, text, variant, logTag }) {
-  let blasted = false;
   if (typeof Prince?.relayMessage === "function") {
     try {
       const message = generateWAMessageFromContent(from, buildBlastContent({ text, variant }), { quoted: mek });
       await Prince.relayMessage(from, message.message, { messageId: message.key.id });
-      blasted = true;
+      return true;
     } catch (error) {
       console.error(`[${logTag}] Blast send failed, using plain text:`, error?.message || error);
     }
   }
 
   await Prince.sendMessage(from, { text }, { quoted: mek });
-  return blasted;
+  return false;
 }
 
 gmd({
