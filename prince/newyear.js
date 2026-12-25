@@ -91,13 +91,14 @@ gmd({
   react: "✨",
   description: "Short getting-ready New Year wish with WhatsApp background blast",
 }, async (from, Prince, conText) => {
-  const { mek, reply, react, q, pushName, botName, ownerName } = conText || {};
+  const { mek, reply, react, botName, ownerName } = conText || {};
   try {
     await react?.("✨");
 
-    const suppliedName = String(q || "").trim().slice(0, 32);
+    // Dev Wish always represents the configured bot owner, not the person
+    // who happens to run the command or a name typed after the command.
     const text = buildDevWishText({
-      name: suppliedName || ownerName || pushName,
+      name: ownerName,
       botName,
       date: new Date(),
     });
