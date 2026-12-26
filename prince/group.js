@@ -1,6 +1,6 @@
 const { gmd, getContextInfo, getGroupSetting, setGroupSetting, toMentionJid, mentionTag } = require("../mayel");
 const { isProtectedDeveloperAsync } = require("../mayel/developerProtection");
-const { isGroupAdmin, getBotIdentityCandidates } = require("../mayel/groupAdmin");
+const { isGroupAdmin, getBotIdentityCandidates, normalizeParticipantJid } = require("../mayel/groupAdmin");
 
 // Destructive group termination requires two fresh confirmations after the
 // initial command. Keys include both group and sender to isolate sessions.
@@ -570,13 +570,12 @@ gmd(
       return reply("❌ You must be an admin to use this command!");
     const findParticipant = (jidOrNum) => {
       if (!jidOrNum || !meta?.participants) return null;
-      const num = jidOrNum.split("@")[0];
-      return meta.participants.find(p => {
-        const pId = (p.id || "").split("@")[0];
-        const pPn = (p.pn || "").split("@")[0];
-        const pPhone = (p.phoneNumber || "").split("@")[0];
-        return pId === num || pPn === num || pPhone === num;
-      });
+      const target = normalizeParticipantJid(jidOrNum);
+      if (!target) return null;
+      return meta.participants.find((p) =>
+        [p.id, p.jid, p.pn, p.lid, p.phoneNumber]
+          .some((identity) => normalizeParticipantJid(identity) === target)
+      );
     };
 
     let inputJid = null;
