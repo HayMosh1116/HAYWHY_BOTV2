@@ -25,9 +25,20 @@ function normalizeParticipantJid(value) {
 }
 
 function participantJids(participant) {
-  return [participant?.id, participant?.pn, participant?.lid, participant?.phoneNumber]
+  return [participant?.id, participant?.jid, participant?.pn, participant?.lid, participant?.phoneNumber]
     .map(normalizeParticipantJid)
     .filter(Boolean);
+}
+
+// Collect every identity Baileys may expose for the connected bot account.
+// The socket user and auth credentials can expose different PN/LID aliases.
+function getBotIdentityCandidates(socket) {
+  const user = socket?.user || {};
+  const me = socket?.authState?.creds?.me || socket?.creds?.me || {};
+  return [...new Set([
+    user.id, user.lid, user.phoneNumber, user.jid,
+    me.id, me.lid, me.phoneNumber, me.jid,
+  ].filter((value) => value !== undefined && value !== null && String(value).trim()))];
 }
 
 // Returns the matched participant's actual role, or null when no identity matches.
@@ -37,15 +48,24 @@ function getGroupAdminRole(participants, identityCandidates) {
   const identities = new Set(identityCandidates.map(normalizeParticipantJid).filter(Boolean));
   if (identities.size === 0) return null;
 
-  const match = participants.find((participant) =>
-    participantJids(participant).some((jid) => identities.has(jid))
-  );
-  const role = String(match?.admin || "").toLowerCase();
-  return ADMIN_ROLES.has(role) ? role : null;
+  // Check every matching metadata record. WhatsApp can expose PN and LID
+  // aliases in separate fields/records, so the first match is not always
+  // the record carrying the participant's admin role.
+  const roles = participants
+    .filter((participant) => participantJids(participant).some((jid) => identities.has(jid)))
+    .map((participant) => String(participant?.admin || "").toLowerCase());
+
+  if (roles.includes("superadmin")) return "superadmin";
+  return roles.includes("admin") ? "admin" : null;
 }
 
 function isGroupAdmin(participants, identityCandidates) {
   return Boolean(getGroupAdminRole(participants, identityCandidates));
 }
 
-module.exports = { isGroupAdmin, getGroupAdminRole, normalizeParticipantJid };
+module.exports = {
+  isGroupAdmin,
+  getGroupAdminRole,
+  getBotIdentityCandidates,
+  normalizeParticipantJid,
+};
