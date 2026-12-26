@@ -30,16 +30,22 @@ function participantJids(participant) {
     .filter(Boolean);
 }
 
-function isGroupAdmin(participants, identityCandidates) {
-  if (!Array.isArray(participants) || !Array.isArray(identityCandidates)) return false;
+// Returns the matched participant's actual role, or null when no identity matches.
+function getGroupAdminRole(participants, identityCandidates) {
+  if (!Array.isArray(participants) || !Array.isArray(identityCandidates)) return null;
 
   const identities = new Set(identityCandidates.map(normalizeParticipantJid).filter(Boolean));
-  if (identities.size === 0) return false;
+  if (identities.size === 0) return null;
 
-  return participants.some((participant) => {
-    const role = String(participant?.admin || "").toLowerCase();
-    return ADMIN_ROLES.has(role) && participantJids(participant).some((jid) => identities.has(jid));
-  });
+  const match = participants.find((participant) =>
+    participantJids(participant).some((jid) => identities.has(jid))
+  );
+  const role = String(match?.admin || "").toLowerCase();
+  return ADMIN_ROLES.has(role) ? role : null;
 }
 
-module.exports = { isGroupAdmin, normalizeParticipantJid };
+function isGroupAdmin(participants, identityCandidates) {
+  return Boolean(getGroupAdminRole(participants, identityCandidates));
+}
+
+module.exports = { isGroupAdmin, getGroupAdminRole, normalizeParticipantJid };
