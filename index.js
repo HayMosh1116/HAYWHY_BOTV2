@@ -312,7 +312,7 @@ const {
 const PORT = process.env.PORT || 5000;
 const { isProtectedDeveloperAsync } = require("./mayel/developerProtection");
 const { createMessageDeduplicator, extractMessageText } = require("./mayel/messageDispatch");
-const { isGroupAdmin, getGroupAdminRole, normalizeParticipantJid } = require("./mayel/groupAdmin");
+const { isGroupAdmin, getGroupAdminRole, getBotIdentityCandidates, normalizeParticipantJid } = require("./mayel/groupAdmin");
 const incomingMessageDeduplicator = createMessageDeduplicator();
 let reconnectAppendWindow = null;
 const { createWaAuthPersistence } = require("./mayel/waAuthPersistence");
@@ -1513,8 +1513,7 @@ async function startPrince() {
 
                 // Bot admin status uses the same PN/LID/device-aware matching.
                 isBotAdmin = isGroupAdmin(groupInfo.participants, [
-                    Prince.user?.id,
-                    Prince.user?.lid,
+                    ...getBotIdentityCandidates(Prince),
                     botId,
                 ]);
                 isSuperAdmin = senderRole === "superadmin";
