@@ -312,7 +312,7 @@ const {
 const PORT = process.env.PORT || 5000;
 const { isProtectedDeveloperAsync } = require("./mayel/developerProtection");
 const { createMessageDeduplicator, extractMessageText } = require("./mayel/messageDispatch");
-const { isGroupAdmin } = require("./mayel/groupAdmin");
+const { isGroupAdmin, getGroupAdminRole, normalizeParticipantJid } = require("./mayel/groupAdmin");
 const incomingMessageDeduplicator = createMessageDeduplicator();
 let reconnectAppendWindow = null;
 const { createWaAuthPersistence } = require("./mayel/waAuthPersistence");
@@ -1489,20 +1489,36 @@ async function startPrince() {
                 groupSuperAdmins = groupInfo.participants
                     .filter((p) => p.admin === "superadmin")
                     .map((p) => p.pn || p.id);
-                const senderLid = standardizeJid(sendr);
-                const founds = groupInfo.participants.find(
-                    (p) => p.id === senderLid || p.pn === senderLid,
+                // WhatsApp can identify the same participant by PN, LID, or a
+                // device-qualified JID. Compare all identities against all metadata aliases.
+                const senderIdentities = [
+                    sendr,
+                    sender,
+                    ms.key.participant,
+                    ms.key.participantPn,
+                    ms.key.participantAlt,
+                    ms.key.senderPn,
+                    ms.key.remoteJidAlt,
+                ];
+                const senderRole = getGroupAdminRole(groupInfo.participants, senderIdentities);
+                const founds = groupInfo.participants.find((p) =>
+                    [p.id, p.pn, p.lid, p.phoneNumber].some((value) =>
+                        senderIdentities.some((candidate) =>
+                            normalizeParticipantJid(value) &&
+                            normalizeParticipantJid(value) === normalizeParticipantJid(candidate)
+                        )
+                    )
                 );
-                sender = founds?.pn || founds?.id || sendr;
-                // A linked account can appear as PN or LID in metadata; match all
-                // verified aliases, not only Prince.user.id, when checking bot rights.
+                sender = founds?.pn || founds?.phoneNumber || founds?.id || sendr;
+
+                // Bot admin status uses the same PN/LID/device-aware matching.
                 isBotAdmin = isGroupAdmin(groupInfo.participants, [
                     Prince.user?.id,
                     Prince.user?.lid,
                     botId,
                 ]);
-                isSuperAdmin = groupSuperAdmins.includes(sender);
-                isAdmin = groupAdmins.includes(sender) || isSuperAdmin;
+                isSuperAdmin = senderRole === "superadmin";
+                isAdmin = Boolean(senderRole);
             }
 
             const repliedMessage =
