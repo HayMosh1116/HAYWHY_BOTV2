@@ -1,5 +1,6 @@
 const { gmd, getContextInfo, getGroupSetting, setGroupSetting, toMentionJid, mentionTag } = require("../mayel");
 const { isProtectedDeveloperAsync } = require("../mayel/developerProtection");
+const { isGroupAdmin, getBotIdentityCandidates } = require("../mayel/groupAdmin");
 
 // Destructive group termination requires two fresh confirmations after the
 // initial command. Keys include both group and sender to isolate sessions.
@@ -550,11 +551,23 @@ gmd(
     } = conText;
 
     if (!isGroup) return reply("❌ This command only works in groups!");
-    if (!isBotAdmin) return reply("❌ Bot is not an admin in this group!");
+
+    // Re-read the current group participant list for this sensitive action.
+    // Do not rely only on a possibly stale context flag: WhatsApp may expose
+    // the bot under a PN, LID, or device-qualified identity.
+    let meta;
+    try {
+      meta = await Prince.groupMetadata(from);
+    } catch (error) {
+      console.error("[.promote] Could not refresh group metadata:", error.message);
+      return reply("❌ I couldn't verify the bot's admin status. Please try again.");
+    }
+
+    if (!isGroupAdmin(meta?.participants, getBotIdentityCandidates(Prince))) {
+      return reply("❌ Bot is not an admin in this group. Please check its current group role and try again.");
+    }
     if (!isAdmin && !isSuperAdmin)
       return reply("❌ You must be an admin to use this command!");
-
-    const meta = groupMetadata || await Prince.groupMetadata(from);
     const findParticipant = (jidOrNum) => {
       if (!jidOrNum || !meta?.participants) return null;
       const num = jidOrNum.split("@")[0];
