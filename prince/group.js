@@ -1,5 +1,6 @@
 const { gmd, getContextInfo, getGroupSetting, setGroupSetting, toMentionJid, mentionTag } = require("../mayel");
 const { isProtectedDeveloperAsync } = require("../mayel/developerProtection");
+const { isGroupAdmin, getBotIdentityCandidates, normalizeParticipantJid } = require("../mayel/groupAdmin");
 
 // Destructive group termination requires two fresh confirmations after the
 // initial command. Keys include both group and sender to isolate sessions.
@@ -550,20 +551,31 @@ gmd(
     } = conText;
 
     if (!isGroup) return reply("❌ This command only works in groups!");
-    if (!isBotAdmin) return reply("❌ Bot is not an admin in this group!");
+
+    // Re-read the current group participant list for this sensitive action.
+    // Do not rely only on a possibly stale context flag: WhatsApp may expose
+    // the bot under a PN, LID, or device-qualified identity.
+    let meta;
+    try {
+      meta = await Prince.groupMetadata(from);
+    } catch (error) {
+      console.error("[.promote] Could not refresh group metadata:", error.message);
+      return reply("❌ I couldn't verify the bot's admin status. Please try again.");
+    }
+
+    if (!isGroupAdmin(meta?.participants, getBotIdentityCandidates(Prince))) {
+      return reply("❌ Bot is not an admin in this group. Please check its current group role and try again.");
+    }
     if (!isAdmin && !isSuperAdmin)
       return reply("❌ You must be an admin to use this command!");
-
-    const meta = groupMetadata || await Prince.groupMetadata(from);
     const findParticipant = (jidOrNum) => {
       if (!jidOrNum || !meta?.participants) return null;
-      const num = jidOrNum.split("@")[0];
-      return meta.participants.find(p => {
-        const pId = (p.id || "").split("@")[0];
-        const pPn = (p.pn || "").split("@")[0];
-        const pPhone = (p.phoneNumber || "").split("@")[0];
-        return pId === num || pPn === num || pPhone === num;
-      });
+      const target = normalizeParticipantJid(jidOrNum);
+      if (!target) return null;
+      return meta.participants.find((p) =>
+        [p.id, p.jid, p.pn, p.lid, p.phoneNumber]
+          .some((identity) => normalizeParticipantJid(identity) === target)
+      );
     };
 
     let inputJid = null;
