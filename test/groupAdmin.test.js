@@ -55,3 +55,21 @@ test("does not grant admin status to ordinary members or when metadata is unavai
   assert.equal(isGroupAdmin(null, ["2348012345678@s.whatsapp.net"]), false);
   assert.equal(isGroupAdmin([{ id: "2348012345678@s.whatsapp.net", admin: "admin" }], []), false);
 });
+
+
+test("matches the sender across PN, LID, and device-qualified JID variants", () => {
+  const participants = [
+    {
+      id: "73124567890123@lid",
+      pn: "2348012345678:17@s.whatsapp.net",
+      admin: "admin",
+    },
+  ];
+
+  const { getGroupAdminRole } = require("../mayel/groupAdmin");
+  assert.equal(getGroupAdminRole(participants, [
+    "73124567890123:4@lid",
+    "2348012345678:2@s.whatsapp.net",
+  ]), "admin");
+  assert.equal(getGroupAdminRole(participants, ["2348099999999@s.whatsapp.net"]), null);
+});
