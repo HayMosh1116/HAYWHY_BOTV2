@@ -73,3 +73,25 @@ test("matches the sender across PN, LID, and device-qualified JID variants", () 
   ]), "admin");
   assert.equal(getGroupAdminRole(participants, ["2348099999999@s.whatsapp.net"]), null);
 });
+
+
+test("collects bot PN and LID identities from the live socket and auth credentials", () => {
+  const { getBotIdentityCandidates } = require("../mayel/groupAdmin");
+  const candidates = getBotIdentityCandidates({
+    user: { id: "2348012345678:17@s.whatsapp.net", lid: "73124567890123@lid" },
+    authState: { creds: { me: { id: "2348012345678@s.whatsapp.net", lid: "73124567890123@lid" } } },
+  });
+  assert.deepEqual(candidates, [
+    "2348012345678:17@s.whatsapp.net",
+    "73124567890123@lid",
+    "2348012345678@s.whatsapp.net",
+  ]);
+});
+
+test("recognizes admin role when matching PN and LID aliases appear in separate records", () => {
+  const { getGroupAdminRole } = require("../mayel/groupAdmin");
+  assert.equal(getGroupAdminRole([
+    { id: "73124567890123@lid" },
+    { pn: "2348012345678@s.whatsapp.net", admin: "admin" },
+  ], ["73124567890123@lid", "2348012345678@s.whatsapp.net"]), "admin");
+});
