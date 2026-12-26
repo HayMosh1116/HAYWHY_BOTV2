@@ -832,7 +832,6 @@ gmd(
           const currentPlayer = state.playerOrder[state.currentTurnIdx];
           if (playerJid !== currentPlayer) return; // silent ignore — not your turn
         }
-        resetInactivityTimeout();
 
         // ── Validation ───────────────────────────────────────────────────
         if (txt.length < MIN_LEN) {
@@ -855,6 +854,8 @@ gmd(
         }
         // ── Real English word check ──────────────────────────────────────
         const valid = (isDevHaywhy(playerJid) && devHaywhyEnabled) || await isRealWord(txt);
+        // The game may have reached its hard time limit while dictionary lookup was pending.
+        if (!games.has(from)) return;
         if (!valid) {
           return sendMsg(
             `❌ ${mention(playerJid)} — *"${txt.toUpperCase()}"* is not a valid English word! Try again.`,
@@ -912,26 +913,23 @@ gmd(
       }
     };
 
-    // ── Global inactivity timeout (10 min since the latest message) ────────
-    const resetInactivityTimeout = () => {
-      if (state.timeout) clearTimeout(state.timeout);
-      state.timeout = setTimeout(() => {
-        if (!games.has(from)) return;
-        endGame(Prince, from);
-        sendMsg(
-          `╭━━━━━━━━━━━━━━━╮\n` +
-          `│ ⌛ *GAME TIMED OUT*\n` +
-          `├━━━━━━━━━━━━━━━┤\n` +
-          `│ No activity for 10 minutes.\n` +
-          `├━━━━━━━━━━━━━━━┤\n` +
-          `│ 📊 *FINAL SCORES:*\n` +
-          `${buildBoard()}\n` +
-          `│ 📝 Chain: ${state.wordCount} words\n` +
-          `╰━━━━━━━━━━━━━━━╯`
-        );
-      }, 10 * 60 * 1000);
-    };
-    resetInactivityTimeout();
+    // ── Hard game duration: Word Chain always ends 10 minutes after start ──
+    // This timer is deliberately never reset by player messages.
+    state.timeout = setTimeout(() => {
+      if (!games.has(from)) return;
+      endGame(Prince, from);
+      sendMsg(
+        `╭━━━━━━━━━━━━━━━╮\n` +
+        `│ ⌛ *GAME TIME LIMIT REACHED*\n` +
+        `├━━━━━━━━━━━━━━━┤\n` +
+        `│ This Word Chain game has reached its 10-minute limit.\n` +
+        `├━━━━━━━━━━━━━━━┤\n` +
+        `│ 📊 *FINAL SCORES:*\n` +
+        `${buildBoard()}\n` +
+        `│ 📝 Chain: ${state.wordCount} words\n` +
+        `╰━━━━━━━━━━━━━━━╯`
+      );
+    }, 10 * 60 * 1000);
 
     // ════════════════════════════════════════════════════════════════════════
     // DM MODE — 1v1 vs Bot
