@@ -964,9 +964,11 @@ async function startPrince() {
                 if (handledEdits.has(dedupeKey)) return;
                 handledEdits.set(dedupeKey, now);
 
-                // Keep the stored copy current so a second edit shows the previous version.
-                // (findStoredMessage also finds it when the chat appears under another JID.)
-                const stored = findStoredMessage(chatJid, originalId)?.msg;
+                // Prefer the recent dispatch cache so repeated edits use the immediately
+                // previous version. If its small per-chat history has rolled over, fall
+                // back to the longer-lived message store populated by store.bind().
+                const recentStored = findStoredMessage(chatJid, originalId)?.msg;
+                const stored = recentStored || store?.loadMessage(chatJid, originalId);
                 const oldMessage = stored?.message;
                 if (stored) stored.message = newMessage;
 
