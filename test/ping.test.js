@@ -17,6 +17,6 @@ test('.ping styles the configured owner name and includes latency and random emo
   assert.deepEqual(calls[0][2], { quoted: message });
 });
 
-test('toCursive preserves punctuation and already-stylized Unicode', () => {
+test('toCursive converts the configured fancy owner name into the same cursive font', () => {\n  assert.equal(toCursive('‎⁨👾𝒟𝐸𝒱-𝐻𝒜𝒴𝒲𝐻𝒴🤖⁩'), '‎⁨👾𝓓𝓔𝓥-𝓗𝓐𝓨𝓦𝓗𝓨🤖⁩');\n});\n\ntest('toCursive preserves punctuation and emoji', () => {
   assert.equal(toCursive('HAYWHY-MDX 👾 𝒟'), '𝓗𝓐𝓨𝓦𝓗𝓨-𝓜𝓓𝓧 👾 𝒟');
 });
