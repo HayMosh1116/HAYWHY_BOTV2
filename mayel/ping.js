@@ -9,7 +9,7 @@ const CURSIVE_MAP = Object.fromEntries([
 ]);
 
 function toCursive(value) {
-  return [...String(value ?? "")].map((character) => CURSIVE_MAP[character] || character).join("");
+  return [...String(value ?? "").normalize("NFKD")].map((character) => CURSIVE_MAP[character] || character).join("");
 }
 
 async function respondToPing(from, socket, context) {
