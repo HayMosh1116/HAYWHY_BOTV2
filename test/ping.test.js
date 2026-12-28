@@ -1,14 +1,22 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { PING_RESPONSE, respondToPing } = require('../mayel/ping');
+const { respondToPing, toCursive } = require('../mayel/ping');
 
-test('.ping sends the styled HAYWHY online response with latency', async () => {
+test('.ping styles the configured owner name and includes latency and random emojis', async () => {
   const calls = [];
   const socket = { sendMessage: async (...args) => calls.push(args) };
   const message = { key: { id: 'fixture' } };
-  await respondToPing('123@s.whatsapp.net', socket, { mek: message });
-  assert.match(PING_RESPONSE, /𝐏๏፝֟ƞ̽g/);
-  assert.match(PING_RESPONSE, /𝐇𝐀𝐘𝐖𝐇𝐘'𝐬 𝐁𝐎𝐓 — 𝐎𝐍𝐋𝐈𝐍𝐄/);
-  assert.match(calls[0][1].text, /^🌟 \*𝐏๏፝֟ƞ̽g\* \d+\.\d{2} \*𝐌ʂ\* 🔥 \*𝐇𝐀𝐘𝐖𝐇𝐘'𝐬 𝐁𝐎𝐓 — 𝐎𝐍𝐋𝐈𝐍𝐄\*$/);
+  await respondToPing('123@s.whatsapp.net', socket, {
+    mek: message,
+    receivedAt: performance.now(),
+    config: { OWNER_NAME: 'Haywhy Dev' },
+  });
+
+  const text = calls[0][1].text;
+  assert.match(text, /^𝓟𝓸𝓷𝓰 [💜🔥⚡🌟✨💫] \d+\.\d{2} 𝓶𝓼\n𝓞𝔀𝓷𝓮𝓻: 𝓗𝓪𝔂𝔀𝓱𝔂 𝓓𝓮𝓿 [💜🔥⚡🌟✨💫]$/u);
   assert.deepEqual(calls[0][2], { quoted: message });
+});
+
+test('toCursive preserves punctuation and already-stylized Unicode', () => {
+  assert.equal(toCursive('HAYWHY-MDX 👾 𝒟'), '𝓗𝓐𝓨𝓦𝓗𝓨-𝓜𝓓𝓧 👾 𝒟');
 });
