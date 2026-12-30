@@ -2093,20 +2093,23 @@ async function startPrince() {
                             }
                         }
 
+                        // Reuse the metadata already loaded for this message. Do not
+                        // issue another network lookup for every LID conversion, and never
+                        // ask WhatsApp for group metadata while handling a private chat.
                         Prince.getJidFromLid = async (lid) => {
-                            const groupMetadata =
-                                await Prince.groupMetadata(from);
-                            const match = groupMetadata.participants.find(
+                            if (!isGroup) return null;
+                            const metadata = groupInfo || await getCachedGroupMetadata(Prince, from).catch(() => null);
+                            const match = metadata?.participants?.find(
                                 (p) => p.lid === lid || p.id === lid,
                             );
-                            return match?.pn || null;
+                            return match?.pn || match?.phoneNumber || null;
                         };
 
                         Prince.getLidFromJid = async (jid) => {
-                            const groupMetadata =
-                                await Prince.groupMetadata(from);
-                            const match = groupMetadata.participants.find(
-                                (p) => p.jid === jid || p.id === jid,
+                            if (!isGroup) return null;
+                            const metadata = groupInfo || await getCachedGroupMetadata(Prince, from).catch(() => null);
+                            const match = metadata?.participants?.find(
+                                (p) => p.jid === jid || p.id === jid || p.pn === jid || p.phoneNumber === jid,
                             );
                             return match?.lid || null;
                         };
