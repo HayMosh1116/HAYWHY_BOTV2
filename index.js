@@ -86,7 +86,8 @@ if (typeof PrinceAntiEdit !== "function" || typeof PrinceAutoReply !== "function
 // the error text, so it can be copied from the hosting logs. Level comes from
 // BAILEYS_LOG_LEVEL (default "error"; "silent" turns it off).
 function createLibLogger() {
-    const level = process.env.BAILEYS_LOG_LEVEL || "error";
+    const level = String(process.env.BAILEYS_LOG_LEVEL || "error").trim().toLowerCase();
+    const ackDiagnosticsEnabled = level === "debug" || level === "trace";
     const names = { 10: "trace", 20: "debug", 30: "info", 40: "warn", 50: "error", 60: "fatal" };
     // The same problem can repeat dozens of times (for example group messages that cannot be
     // decrypted yet after a new pairing). Print the first few of each kind per minute, then
@@ -109,7 +110,7 @@ function createLibLogger() {
                 const err = o.err || o.error || {};
                 const msg = String(o.msg || "");
                 // Opt-in protocol diagnostics: log acknowledgement metadata only, never message content.
-                if (Number(o.level) <= 20 && process.env.BAILEYS_LOG_LEVEL === "debug") {
+                if (Number(o.level) <= 20 && ackDiagnosticsEnabled) {
                     if (msg === "sent ack") {
                         const recv = o.recv || {};
                         const safe = (attrs) => ({
