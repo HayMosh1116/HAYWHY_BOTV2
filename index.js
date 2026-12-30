@@ -2601,26 +2601,31 @@ async function startPrince() {
 
         Prince.ev.on("group-participants.update", async (update) => {
             try {
-                const { id, participants, action } = update;
-                if (!id || !participants || !participants.length) return;
+                const { id, participants, action } = update || {};
+                if (!id || !Array.isArray(participants) || !participants.length) return;
 
-                const welcomeEnabled = getGroupSetting(
-                    id,
-                    "WELCOME_MESSAGE",
-                    "false",
-                );
-                const goodbyeEnabled = getGroupSetting(
-                    id,
-                    "GOODBYE_MESSAGE",
-                    "false",
-                );
+                const welcomeEnabled = getGroupSetting(id, "WELCOME_MESSAGE", "false");
+                const goodbyeEnabled = getGroupSetting(id, "GOODBYE_MESSAGE", "false");
+                const settingIsOn = (value) => ["true", "on", "1", "yes"].includes(String(value ?? "").trim().toLowerCase());
+                const normalizedAction = String(action || "").trim().toLowerCase();
+                const isWelcomeOn = settingIsOn(welcomeEnabled);
+                const isGoodbyeOn = settingIsOn(goodbyeEnabled);
 
-                const isWelcomeOn =
-                    welcomeEnabled === "true" || welcomeEnabled === "on";
-                const isGoodbyeOn =
-                    goodbyeEnabled === "true" || goodbyeEnabled === "on";
+                // Baileys normally supplies "add" and string JIDs. Normalize both
+                // the action and participant shape so restored/legacy settings and
+                // LID participant objects do not silently skip welcome messages.
+                const memberJids = participants
+                    .map((participant) => typeof participant === "string"
+                        ? participant
+                        : participant?.jid || participant?.id || participant?.phoneNumber)
+                    .filter((jid) => typeof jid === "string" && jid.includes("@"));
 
-                if (action === "add" && isWelcomeOn) {
+                if (!memberJids.length) {
+                    console.warn(`[WELCOME] No usable participant JIDs in group update: group=${id} action=${normalizedAction}`);
+                    return;
+                }
+
+                if (normalizedAction === "add" && isWelcomeOn) {
                     let groupMeta;
                     try {
                         groupMeta = await Prince.groupMetadata(id);
@@ -2636,23 +2641,17 @@ async function startPrince() {
                     const groupDesc = groupMeta.desc || "No description";
                     const memberCount = groupMeta.participants?.length || 0;
 
-                    for (const participant of participants) {
+                    for (const participant of memberJids) {
                         const userMention = `@${participant.split("@")[0]}`;
-                        const customText = getGroupSetting(
-                            id,
-                            "WELCOME_TEXT",
-                            "",
-                        );
+                        const customText = getGroupSetting(id, "WELCOME_TEXT", "");
 
                         let welcomeMsg;
                         if (customText) {
-                            let processed = customText
+                            let processed = String(customText)
                                 .replace(/{user}/gi, userMention)
                                 .replace(/{group}/gi, groupName)
                                 .replace(/{desc}/gi, groupDesc);
-                            if (!processed.startsWith(userMention)) {
-                                processed = `${userMention}\n${processed}`;
-                            }
+                            if (!processed.startsWith(userMention)) processed = `${userMention}\n${processed}`;
                             welcomeMsg = processed;
                         } else {
                             welcomeMsg = `👋 *Welcome to ${groupName}!*
@@ -2668,11 +2667,8 @@ _Enjoy your stay!_`;
 
                         let ppUrl;
                         try {
-                            ppUrl = await Prince.profilePictureUrl(
-                                participant,
-                                "image",
-                            );
-                        } catch (e) {
+                            ppUrl = await Prince.profilePictureUrl(participant, "image");
+                        } catch (_) {
                             ppUrl = null;
                         }
 
@@ -2681,24 +2677,29 @@ _Enjoy your stay!_`;
                             mentionedJid: [participant],
                         };
 
-                        if (ppUrl) {
-                            await Prince.sendMessage(id, {
-                                image: { url: ppUrl },
-                                caption: welcomeMsg,
-                                mentions: [participant],
-                                contextInfo: welcomeCtx,
-                            });
-                        } else {
-                            await Prince.sendMessage(id, {
-                                text: welcomeMsg,
-                                mentions: [participant],
-                                contextInfo: welcomeCtx,
-                            });
+                        try {
+                            if (ppUrl) {
+                                await Prince.sendMessage(id, {
+                                    image: { url: ppUrl },
+                                    caption: welcomeMsg,
+                                    mentions: [participant],
+                                    contextInfo: welcomeCtx,
+                                });
+                            } else {
+                                await Prince.sendMessage(id, {
+                                    text: welcomeMsg,
+                                    mentions: [participant],
+                                    contextInfo: welcomeCtx,
+                                });
+                            }
+                            console.log(`[WELCOME] Sent welcome message: group=${id} member=${participant}`);
+                        } catch (sendError) {
+                            console.error(`[WELCOME] Failed to send welcome message: group=${id} member=${participant}:`, sendError?.message || sendError);
                         }
                     }
                 }
 
-                if (action === "remove" && isGoodbyeOn) {
+                if (normalizedAction === "remove" && isGoodbyeOn) {
                     let groupMeta;
                     try {
                         groupMeta = await Prince.groupMetadata(id);
