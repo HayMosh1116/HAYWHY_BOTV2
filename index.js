@@ -311,7 +311,7 @@ const {
 } = config;
 const PORT = process.env.PORT || 5000;
 const { isProtectedDeveloperAsync } = require("./mayel/developerProtection");
-const { commandNeedsGroupMetadata, commandNeedsSenderResolution, createMessageDeduplicator, extractMessageText, loadGroupMetadataForCommand } = require("./mayel/messageDispatch");
+const { commandNeedsGroupMetadata, commandNeedsSenderResolution, createMessageDeduplicator, extractMessageText, loadGroupMetadataForCommand, scheduleMessageRead } = require("./mayel/messageDispatch");
 const { isGroupAdmin, getGroupAdminRole, getBotIdentityCandidates, normalizeParticipantJid } = require("./mayel/groupAdmin");
 const incomingMessageDeduplicator = createMessageDeduplicator();
 let reconnectAppendWindow = null;
@@ -1758,7 +1758,15 @@ async function startPrince() {
                 activeAutoRead !== "false" &&
                 activeAutoRead !== "off"
             ) {
-                await Prince.readMessages([ms.key]);
+                // Reading/acknowledging a message is ancillary to command handling. WhatsApp
+                // may take several seconds to acknowledge it, so never hold the command path
+                // on this network operation.
+                void scheduleMessageRead(() => Prince.readMessages([ms.key])).then(
+                    ({ elapsedMs }) => {
+                        if (elapsedMs >= 100) console.log(`[COMMAND DIAG] read acknowledgement took=${elapsedMs.toFixed(1)}ms`);
+                    },
+                    (error) => console.warn(`[COMMAND DIAG] read acknowledgement failed after ${(error?.elapsedMs || 0).toFixed(1)}ms: ${error?.message || error}`),
+                );
             }
 
             // ============ ANTI-GROUP MENTION SYSTEM ============

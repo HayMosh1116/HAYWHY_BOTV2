@@ -56,6 +56,16 @@ async function loadGroupMetadataForCommand(isGroup, commandDefinition, loadMetad
   return loadMetadata();
 }
 
+function scheduleMessageRead(readMessage) {
+  const startedAt = performance.now();
+  return Promise.resolve()
+    .then(() => readMessage())
+    .then(
+      (value) => ({ value, elapsedMs: performance.now() - startedAt }),
+      (error) => { throw Object.assign(error, { elapsedMs: performance.now() - startedAt }); },
+    );
+}
+
 function timestampMs(message) {
   const timestamp = message?.messageTimestamp;
   let seconds;
@@ -129,4 +139,5 @@ module.exports = {
   extractMessageText,
   loadGroupMetadataForCommand,
   messageIdentity,
+  scheduleMessageRead,
 };

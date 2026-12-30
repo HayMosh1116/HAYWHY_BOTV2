@@ -7,6 +7,7 @@ const {
   extractMessageText,
   loadGroupMetadataForCommand,
   messageIdentity,
+  scheduleMessageRead,
 } = require('../mayel/messageDispatch');
 
 function message(id, remoteJid = '123@g.us', content = { conversation: '.ping' }) {
@@ -31,6 +32,24 @@ test('metadata-independent group commands do not wait for group metadata', async
   assert.equal(result, null);
   assert.equal(fetches, 0);
   assert.ok(elapsedMs < 100, `metadata-independent command took ${elapsedMs.toFixed(1)}ms`);
+});
+
+test('message-read acknowledgement is scheduled without blocking command work', async () => {
+  let started = false;
+  let finished = false;
+  let timer;
+  const read = scheduleMessageRead(async () => {
+    started = true;
+    await new Promise((resolve) => { timer = setTimeout(resolve, 8000); });
+    finished = true;
+  });
+  assert.equal(started, false);
+  assert.equal(finished, false);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(started, true);
+  assert.equal(finished, false);
+  clearTimeout(timer);
+  read.catch(() => {});
 });
 
 test('extracts commands from video/document captions and wrapped messages', () => {
