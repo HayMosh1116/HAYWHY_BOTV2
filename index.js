@@ -620,6 +620,63 @@ const GROUP_META_TTL = 15 * 60 * 1000;
 const lidJidCache = new Map();
 const LID_JID_TTL = 15 * 60 * 1000;
 
+// Group metadata is expensive to fetch repeatedly. Reuse a short-lived snapshot and
+// coalesce simultaneous requests so commands in busy groups do not each wait on WhatsApp.
+const groupMetadataCache = new Map();
+const groupMetadataInflight = new Map();
+const GROUP_METADATA_TTL_MS = 60 * 1000;
+const GROUP_METADATA_MAX_ENTRIES = 500;
+
+async function getCachedGroupMetadata(Prince, groupJid, options = {}) {
+    if (!groupJid || typeof Prince?.groupMetadata !== "function") return null;
+    const now = Date.now();
+    const cached = groupMetadataCache.get(groupJid);
+    if (!options.force && cached && now - cached.at < GROUP_METADATA_TTL_MS) {
+        cached.lastUsed = now;
+        return cached.value;
+    }
+    const pending = groupMetadataInflight.get(groupJid);
+    if (pending) return pending;
+
+    const request = Promise.resolve()
+        .then(() => Prince.groupMetadata(groupJid))
+        .then((value) => {
+            if (value) {
+                groupMetadataCache.set(groupJid, { value, at: Date.now(), lastUsed: Date.now() });
+                while (groupMetadataCache.size > GROUP_METADATA_MAX_ENTRIES) {
+                    let oldestKey;
+                    let oldestAt = Infinity;
+                    for (const [key, entry] of groupMetadataCache) {
+                        if ((entry.lastUsed || entry.at) < oldestAt) {
+                            oldestAt = entry.lastUsed || entry.at;
+                            oldestKey = key;
+                        }
+                    }
+                    if (!oldestKey) break;
+                    groupMetadataCache.delete(oldestKey);
+                }
+            }
+            return value || null;
+        })
+        .catch((error) => {
+            // A recent snapshot is safer than blocking/failing a command during a
+            // temporary metadata request failure. Admin-sensitive commands still get
+            // the last known roles, refreshed on the next request.
+            if (cached?.value) {
+                console.warn(`[GROUP META] Refresh failed for ${groupJid}; using cached metadata: ${error?.message || error}`);
+                return cached.value;
+            }
+            throw error;
+        })
+        .finally(() => groupMetadataInflight.delete(groupJid));
+    groupMetadataInflight.set(groupJid, request);
+    return request;
+}
+
+function invalidateGroupMetadata(groupJid) {
+    if (groupJid) groupMetadataCache.delete(groupJid);
+}
+
 async function resolveJidFromLid(jid) {
     if (!jid || typeof Prince?.getJidFromLid !== "function") return null;
     const hit = lidJidCache.get(jid);
@@ -1511,7 +1568,10 @@ async function startPrince() {
                 groupInfo = await loadGroupMetadataForCommand(
                     isGroup,
                     earlyCommandDefinition,
-                    () => Prince.groupMetadata(from).catch(() => null),
+                    () => getCachedGroupMetadata(Prince, from).catch((error) => {
+                        console.warn(`[GROUP META] Lookup failed for ${from}: ${error?.message || error}`);
+                        return null;
+                    }),
                 );
                 if (isGroup && !needsGroupMetadata) {
                     console.log(`[COMMAND DIAG] skipped group metadata command=${earlyCommand}`);
@@ -2602,6 +2662,7 @@ async function startPrince() {
         Prince.ev.on("group-participants.update", async (update) => {
             try {
                 const { id, participants, action } = update || {};
+                invalidateGroupMetadata(id);
                 if (!id || !Array.isArray(participants) || !participants.length) return;
 
                 const welcomeEnabled = getGroupSetting(id, "WELCOME_MESSAGE", "false");
