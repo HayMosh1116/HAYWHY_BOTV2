@@ -107,14 +107,46 @@ function createLibLogger() {
             try {
                 const o = JSON.parse(line);
                 const err = o.err || o.error || {};
-                const key = `${o.msg || ""} :: ${err.message || ""}`.slice(0, 160);
+                const msg = String(o.msg || "");
+                // Opt-in protocol diagnostics: log acknowledgement metadata only, never message content.
+                if (Number(o.level) <= 20 && process.env.BAILEYS_LOG_LEVEL === "debug") {
+                    if (msg === "sent ack") {
+                        const recv = o.recv || {};
+                        const safe = (attrs) => ({
+                            id: attrs?.id,
+                            from: attrs?.from,
+                            to: attrs?.to,
+                            recipient: attrs?.recipient,
+                            participant: attrs?.participant,
+                            class: attrs?.class,
+                            type: attrs?.type,
+                            error: attrs?.error,
+                        });
+                        console.log("[WA-ACK] message acknowledgement attempted", JSON.stringify({
+                            received: { tag: recv.tag, attrs: safe(recv.attrs) },
+                            outgoing: safe(o.sent || {}),
+                        }));
+                    } else if (msg === "sending receipt for messages") {
+                        console.log("[WA-ACK] receipt attempted", JSON.stringify({
+                            attrs: {
+                                to: o.attrs?.to,
+                                participant: o.attrs?.participant,
+                                type: o.attrs?.type,
+                                id: o.attrs?.id,
+                            },
+                            messageCount: Array.isArray(o.messageIds) ? o.messageIds.length : 0,
+                        }));
+                    }
+                    return;
+                }
+                const key = `${msg} :: ${err.message || ""}`.slice(0, 160);
                 const entry = seen.get(key) || { printed: 0, hidden: 0, start: Date.now() };
                 seen.set(key, entry);
                 if (entry.printed >= 2) { entry.hidden += 1; return; }
                 entry.printed += 1;
                 const detail = [err.message, err.stack || o.trace || o.stack]
-                    .filter(Boolean).join(" | ").replace(/\s+/g, " ").slice(0, 1500);
-                console.log(`[WA-LIB ${names[o.level] || o.level}] ${o.msg || ""}${detail ? " :: " + detail : ""}`);
+                    .filter(Boolean).join(" | ").replace(/\\s+/g, " ").slice(0, 1500);
+                console.log(`[WA-LIB ${names[o.level] || o.level}] ${msg}${detail ? " :: " + detail : ""}`);
             } catch (_) {
                 console.log(`[WA-LIB] ${String(line).slice(0, 600)}`);
             }
