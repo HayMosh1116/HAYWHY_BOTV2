@@ -43,6 +43,19 @@ function messageIdentity(message) {
   ]);
 }
 
+function commandNeedsGroupMetadata(isGroup, commandDefinition) {
+  return !isGroup || commandDefinition?.requiresGroupMetadata !== false;
+}
+
+function commandNeedsSenderResolution(commandDefinition) {
+  return commandDefinition?.requiresSenderResolution !== false;
+}
+
+async function loadGroupMetadataForCommand(isGroup, commandDefinition, loadMetadata) {
+  if (!commandNeedsGroupMetadata(isGroup, commandDefinition)) return null;
+  return loadMetadata();
+}
+
 function timestampMs(message) {
   const timestamp = message?.messageTimestamp;
   let seconds;
@@ -110,7 +123,10 @@ function createMessageDeduplicator(options = {}) {
 }
 
 module.exports = {
+  commandNeedsGroupMetadata,
+  commandNeedsSenderResolution,
   createMessageDeduplicator,
   extractMessageText,
+  loadGroupMetadataForCommand,
   messageIdentity,
 };

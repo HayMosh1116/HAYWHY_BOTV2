@@ -311,7 +311,7 @@ const {
 } = config;
 const PORT = process.env.PORT || 5000;
 const { isProtectedDeveloperAsync } = require("./mayel/developerProtection");
-const { createMessageDeduplicator, extractMessageText } = require("./mayel/messageDispatch");
+const { commandNeedsGroupMetadata, commandNeedsSenderResolution, createMessageDeduplicator, extractMessageText, loadGroupMetadataForCommand } = require("./mayel/messageDispatch");
 const { isGroupAdmin, getGroupAdminRole, getBotIdentityCandidates, normalizeParticipantJid } = require("./mayel/groupAdmin");
 const incomingMessageDeduplicator = createMessageDeduplicator();
 let reconnectAppendWindow = null;
@@ -791,6 +791,7 @@ async function startPrince() {
         // visible text with the profile name WhatsApp provides.
         const rawSendMessage = Prince.sendMessage.bind(Prince);
         Prince.sendMessage = async (remoteJid, content, options) => {
+            const sendStartedAt = performance.now();
             const normalizedContent = await normalizeMentionedContent(remoteJid, content, {
                 Prince,
                 store,
@@ -804,6 +805,8 @@ async function startPrince() {
             // Keep every outgoing message so WhatsApp retry requests can be
             // answered (prevents "Waiting for this message" in DMs/self-chat).
             try { if (sent?.key?.id && sent.message && store) store.saveMessage(sent.key.remoteJid || remoteJid, sent); } catch (_) {}
+            const sendMs = performance.now() - sendStartedAt;
+            if (sendMs >= 100) console.log(`[SEND DIAG] jid=${remoteJid} took=${sendMs.toFixed(1)}ms`);
             return sent;
         };
 
@@ -1456,12 +1459,33 @@ async function startPrince() {
             const from = standardizeJid(ms.key.remoteJid);
             const botId = standardizeJid(Prince.user?.id);
             const isGroup = from.endsWith("@g.us");
+            // Resolve the command before the group metadata stage. Commands may explicitly
+            // declare that they do not need group metadata; every other command keeps the
+            // historical blocking lookup so permissions and group features are unchanged.
+            const earlyBody = extractMessageText(ms);
+            const earlyPrefix = process.env.PREFIX || getSetting("PREFIX", botPrefix);
+            const earlyCommand = earlyBody.startsWith(earlyPrefix)
+                ? earlyBody.slice(earlyPrefix.length).trim().split(/\s+/).shift()?.toLowerCase()
+                : "";
+            const earlyCommandDefinition = earlyCommand && typeof evt !== "undefined" && Array.isArray(evt.commands)
+                ? evt.commands.find((c) => c?.pattern === earlyCommand || (Array.isArray(c?.aliases) && c.aliases.includes(earlyCommand)))
+                : null;
+            const needsGroupMetadata = commandNeedsGroupMetadata(isGroup, earlyCommandDefinition);
             let groupInfo = null;
             let groupName = "";
+            const metadataStartedAt = performance.now();
             try {
-                groupInfo = isGroup
-                    ? await Prince.groupMetadata(from).catch(() => null)
-                    : null;
+                groupInfo = await loadGroupMetadataForCommand(
+                    isGroup,
+                    earlyCommandDefinition,
+                    () => Prince.groupMetadata(from).catch(() => null),
+                );
+                if (isGroup && !needsGroupMetadata) {
+                    console.log(`[COMMAND DIAG] skipped group metadata command=${earlyCommand}`);
+                } else if (isGroup) {
+                    const metadataMs = performance.now() - metadataStartedAt;
+                    if (metadataMs >= 100) console.log(`[COMMAND DIAG] group metadata command=${earlyCommand || "none"} took=${metadataMs.toFixed(1)}ms hit=${Boolean(groupInfo)}`);
+                }
                 // console.log(groupInfo) //////////////////////////////////////////////////////
                 groupName = groupInfo?.subject || "";
             } catch (err) {
@@ -1559,8 +1583,8 @@ async function startPrince() {
                     ? ms.message.extendedTextMessage.contextInfo
                           .quotedMessage || []
                     : [];
-            const body = extractMessageText(ms);
-            const activePrefix = process.env.PREFIX || getSetting("PREFIX", botPrefix);
+            const body = earlyBody;
+            const activePrefix = earlyPrefix;
             const isCommand = body.startsWith(activePrefix);
             const command = isCommand
                 ? body
@@ -1655,7 +1679,14 @@ async function startPrince() {
                 if (me) [me.id, me.pn, me.lid, me.phoneNumber].map(digitsOf).filter(Boolean).forEach((d) => senderIds.add(d));
             }
             const lidCandidate = [sendr, ms.key.participant, ms.key.remoteJid].find((j) => String(j || "").endsWith("@lid"));
-            const resolvedLid = await resolveJidFromLid(lidCandidate);
+            const lidResolutionStartedAt = performance.now();
+            const resolvedLid = commandNeedsSenderResolution(earlyCommandDefinition)
+                ? await resolveJidFromLid(lidCandidate)
+                : null;
+            const lidResolutionMs = performance.now() - lidResolutionStartedAt;
+            if (lidCandidate && lidResolutionMs >= 100) {
+                console.log(`[COMMAND DIAG] LID resolution command=${earlyCommand || "none"} took=${lidResolutionMs.toFixed(1)}ms resolved=${Boolean(resolvedLid)}`);
+            }
             if (resolvedLid) senderIds.add(digitsOf(resolvedLid));
             const superDigits = new Set(finalSuperUsers.map(digitsOf).filter(Boolean));
             const isSuperUser = [...senderIds].some((d) => superDigits.has(d));
@@ -2186,7 +2217,7 @@ async function startPrince() {
                 } */
             }
         };
-       Prince.ev.on("messages.upsert", async ({ messages = [], type }) => {
+        Prince.ev.on("messages.upsert", async ({ messages = [], type }) => {
             if (typeof thisPrince !== "undefined" && Prince !== thisPrince) return;
             for (const rawMsg of messages || []) {
                 if (rawMsg?.key?.id && rawMsg?.message) {

@@ -343,6 +343,10 @@ gmd({
 gmd({ 
   pattern: "ping",
   category: "general",
+  // This command only measures and reports command/send latency. The shared
+  // dispatcher may therefore avoid an uncached group metadata round trip.
+  requiresGroupMetadata: false,
+  requiresSenderResolution: false,
   description: "Check bot response speed",
 }, respondToPing);
 

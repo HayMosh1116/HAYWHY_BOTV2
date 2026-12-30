@@ -2,13 +2,36 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
   createMessageDeduplicator,
+  commandNeedsGroupMetadata,
+  commandNeedsSenderResolution,
   extractMessageText,
+  loadGroupMetadataForCommand,
   messageIdentity,
 } = require('../mayel/messageDispatch');
 
 function message(id, remoteJid = '123@g.us', content = { conversation: '.ping' }) {
   return { key: { id, remoteJid, participant: '456@s.whatsapp.net' }, message: content };
 }
+
+test('metadata-independent group commands do not wait for group metadata', async () => {
+  assert.equal(commandNeedsGroupMetadata(true, { pattern: 'ping', requiresGroupMetadata: false }), false);
+  assert.equal(commandNeedsGroupMetadata(false, { pattern: 'ping', requiresGroupMetadata: false }), true);
+  assert.equal(commandNeedsGroupMetadata(true, { pattern: 'ban' }), true);
+  assert.equal(commandNeedsGroupMetadata(true, null), true);
+  assert.equal(commandNeedsSenderResolution({ pattern: 'ping', requiresSenderResolution: false }), false);
+  assert.equal(commandNeedsSenderResolution({ pattern: 'ban' }), true);
+  let fetches = 0;
+  const startedAt = performance.now();
+  const result = await loadGroupMetadataForCommand(true, { pattern: 'ping', requiresGroupMetadata: false }, async () => {
+    fetches += 1;
+    await new Promise((resolve) => setTimeout(resolve, 8000));
+    return { subject: 'slow group' };
+  });
+  const elapsedMs = performance.now() - startedAt;
+  assert.equal(result, null);
+  assert.equal(fetches, 0);
+  assert.ok(elapsedMs < 100, `metadata-independent command took ${elapsedMs.toFixed(1)}ms`);
+});
 
 test('extracts commands from video/document captions and wrapped messages', () => {
   assert.equal(extractMessageText(message('video', '123@g.us', { videoMessage: { caption: '.menu' } })), '.menu');
