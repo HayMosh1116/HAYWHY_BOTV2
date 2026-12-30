@@ -16,7 +16,8 @@ function message(id, remoteJid = '123@g.us', content = { conversation: '.ping' }
 
 test('metadata-independent group commands do not wait for group metadata', async () => {
   assert.equal(commandNeedsGroupMetadata(true, { pattern: 'ping', requiresGroupMetadata: false }), false);
-  assert.equal(commandNeedsGroupMetadata(false, { pattern: 'ping', requiresGroupMetadata: false }), true);
+  assert.equal(commandNeedsGroupMetadata(false, { pattern: 'ping', requiresGroupMetadata: false }), false);
+  assert.equal(commandNeedsGroupMetadata(false, { pattern: 'help' }), false);
   assert.equal(commandNeedsGroupMetadata(true, { pattern: 'ban' }), true);
   assert.equal(commandNeedsGroupMetadata(true, null), true);
   assert.equal(commandNeedsSenderResolution({ pattern: 'ping', requiresSenderResolution: false }), false);
@@ -32,6 +33,16 @@ test('metadata-independent group commands do not wait for group metadata', async
   assert.equal(result, null);
   assert.equal(fetches, 0);
   assert.ok(elapsedMs < 100, `metadata-independent command took ${elapsedMs.toFixed(1)}ms`);
+});
+
+test('private-message commands never load group metadata', async () => {
+  let fetches = 0;
+  const result = await loadGroupMetadataForCommand(false, { pattern: 'help' }, async () => {
+    fetches += 1;
+    return { subject: 'should not load' };
+  });
+  assert.equal(result, null);
+  assert.equal(fetches, 0);
 });
 
 test('message-read acknowledgement is scheduled without blocking command work', async () => {
