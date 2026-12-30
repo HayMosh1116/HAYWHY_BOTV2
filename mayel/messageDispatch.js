@@ -44,7 +44,8 @@ function messageIdentity(message) {
 }
 
 function commandNeedsGroupMetadata(isGroup, commandDefinition) {
-  return !isGroup || commandDefinition?.requiresGroupMetadata !== false;
+  // Private chats never have group metadata. Only group commands may need this lookup.
+  return isGroup && commandDefinition?.requiresGroupMetadata !== false;
 }
 
 function commandNeedsSenderResolution(commandDefinition) {
