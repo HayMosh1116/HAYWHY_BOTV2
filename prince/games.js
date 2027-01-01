@@ -1640,12 +1640,11 @@ gmd({
   const chosen = [
     ...NORMAL_WORDS.slice().sort(() => Math.random() - 0.5).slice(0, 5),
     ...HARD_WORDS.slice().sort(() => Math.random() - 0.5).slice(0, 5),
-  ].sort(() => Math.random() - 0.5);
+  ];
   const placements = new Map();
   const grid = Array.from({ length: SIZE }, () => Array(SIZE).fill(""));
   const dirs = [[0,1],[1,0],[0,-1],[-1,0],[1,1],[1,-1],[-1,1],[-1,-1]];
-  for (const word of WORDS.slice().sort(() => Math.random() - 0.5)) {
-    if (chosen.length >= 10) break;
+  for (const word of chosen.slice().sort(() => Math.random() - 0.5)) {
     let placed = false;
     for (let attempt = 0; attempt < 150 && !placed; attempt++) {
       const [dr, dc] = rand(dirs);
@@ -1730,7 +1729,7 @@ gmd({
       await Prince.sendMessage(from, { image, caption }, { quoted: c.mek });
     };
 
-    await postBoard("🎮 *WORD GRID IS LIVE!*\n━━━━━━━━━━━━━━━━━━━━\nFind 10 hidden words in the 12×12 board. They can run horizontally, vertically or diagonally, forwards or backwards.\\n\\n🟢 *1–5: NORMAL* (5 letters or fewer)\\n🟠 *6–10: HARD* (6–10 letters)\n\nType a word to claim it. Only players who typed *JOIN* can score.\n⭐ *10 words left*");
+    await postBoard("🎮 *WORD GRID IS LIVE!*\n━━━━━━━━━━━━━━━━━━━━\nFind 10 hidden words in the 12×12 board. They can run horizontally, vertically or diagonally, forwards or backwards.\n\n🟢 *1–5: NORMAL* (5 letters or fewer)\n🟠 *6–10: HARD* (6–10 letters)\n\nType a word to claim it. Only players who typed *JOIN* can score.\n⭐ *10 words left*");
 
     state.handler = async ({ messages }) => {
       try {
