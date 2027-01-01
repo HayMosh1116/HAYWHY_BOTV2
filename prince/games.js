@@ -1629,7 +1629,7 @@ gmd({
   aliases: ["grid", "wordsearch"],
   react: "🔤",
   category: "games",
-  description: "Join Word Grid, then find the 10 hidden words in the 8x8 board.",
+  description: "Join Word Grid, then find 5 normal and 5 hard words in a randomized 12x12 board.",
 }, async (from, Prince, c) => {
   if (games.has(from)) return c.reply("⚠️ A game is already running in this chat. Type *.endgame* to stop it.");
 
@@ -1730,7 +1730,7 @@ gmd({
       await Prince.sendMessage(from, { image, caption }, { quoted: c.mek });
     };
 
-    await postBoard("🎮 *WORD GRID IS LIVE!*\n━━━━━━━━━━━━━━━━━━━━\nFind the 10 hidden words. They can run horizontally, vertically or diagonally, forwards or backwards.\n\nType a word to claim it. Only players who typed *JOIN* can score.\n⭐ *10 words left*");
+    await postBoard("🎮 *WORD GRID IS LIVE!*\n━━━━━━━━━━━━━━━━━━━━\nFind 10 hidden words in the 12×12 board. They can run horizontally, vertically or diagonally, forwards or backwards.\\n\\n🟢 *1–5: NORMAL* (5 letters or fewer)\\n🟠 *6–10: HARD* (6–10 letters)\n\nType a word to claim it. Only players who typed *JOIN* can score.\n⭐ *10 words left*");
 
     state.handler = async ({ messages }) => {
       try {
