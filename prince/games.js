@@ -1621,3 +1621,87 @@ gmd(
     }
   }
 );
+
+
+// ── WORD GRID ────────────────────────────────────────────────────────────────
+// Find the hidden words in an 8x8 letter grid. Words may run in any direction.
+gmd({
+  pattern: "wordgrid",
+  aliases: ["grid", "wordsearch"],
+  react: "🔤",
+  category: "games",
+  description: "Find 10 hidden words in an 8x8 letter grid. Type each word to score.",
+}, async (from, Prince, c) => {
+  if (games.has(from)) return c.reply("⚠️ A game is already running in this chat. Type *.endgame* to stop it.");
+
+  const SIZE = 8;
+  const WORDS = ["bag", "box", "dog", "beg", "game", "word", "grid", "book", "star", "apple", "train", "light", "stone", "dream", "plant", "river", "heart", "water", "music", "queen", "brave", "cloud", "smile", "chair", "bread", "green", "phone", "house", "magic", "tiger"];
+  const chosen = [];
+  const grid = Array.from({ length: SIZE }, () => Array(SIZE).fill(""));
+  const dirs = [[0,1],[1,0],[0,-1],[-1,0],[1,1],[1,-1],[-1,1],[-1,-1]];
+  const shuffled = WORDS.slice().sort(() => Math.random() - 0.5);
+  for (const word of shuffled) {
+    if (chosen.length >= 10) break;
+    let placed = false;
+    for (let attempt = 0; attempt < 150 && !placed; attempt++) {
+      const [dr, dc] = rand(dirs);
+      const r = Math.floor(Math.random() * SIZE);
+      const col = Math.floor(Math.random() * SIZE);
+      const er = r + dr * (word.length - 1);
+      const ec = col + dc * (word.length - 1);
+      if (er < 0 || er >= SIZE || ec < 0 || ec >= SIZE) continue;
+      let fits = true;
+      for (let i = 0; i < word.length; i++) {
+        const cell = grid[r + dr * i][col + dc * i];
+        if (cell && cell !== word[i].toUpperCase()) { fits = false; break; }
+      }
+      if (!fits) continue;
+      for (let i = 0; i < word.length; i++) grid[r + dr * i][col + dc * i] = word[i].toUpperCase();
+      chosen.push(word);
+      placed = true;
+    }
+  }
+  for (let r = 0; r < SIZE; r++) for (let col = 0; col < SIZE; col++) {
+    if (!grid[r][col]) grid[r][col] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[Math.floor(Math.random() * 26)];
+  }
+
+  const state = { type: "wordgrid", found: new Set(), scores: {}, handler: null, timeout: null };
+  games.set(from, state);
+  const send = (text, mentions = []) => Prince.sendMessage(from, { text, mentions }, { quoted: c.mek });
+  const boardSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="720" height="720" viewBox="0 0 720 720">
+    <rect width="720" height="720" rx="24" fill="#111827"/>
+    ${grid.map((row,r) => row.map((letter,col) => `<rect x="${20+col*85}" y="${20+r*85}" width="82" height="82" rx="5" fill="#1f2937" stroke="#475569" stroke-width="2"/><text x="${61+col*85}" y="${75+r*85}" text-anchor="middle" font-family="Arial" font-size="39" font-weight="bold" fill="#f8fafc">${letter}</text>`).join("")).join("")}
+  </svg>`;
+  const image = await sharp(Buffer.from(boardSvg)).png().toBuffer();
+  const clues = chosen.map(w => `▫️ ${w[0].toUpperCase()} ${"_".repeat(w.length - 1)}`).join("\n");
+  await Prince.sendMessage(from, { image, caption: `🔤 *WORD GRID — FIND THE HIDDEN WORDS!*\n━━━━━━━━━━━━━━━━━━━━\nFind all *10 words* hidden in the letter grid. Words can run horizontally, vertically, or diagonally — forwards or backwards.\n\n*Word hints:*\n${clues}\n\n⭐ *10 words left*\n\nType each word in the chat to claim it. First correct player gets the point!\nType *.endgame* to stop.` }, { quoted: c.mek });
+
+  state.handler = async ({ messages }) => {
+    try {
+      const m = messages[0];
+      if (!m?.message || m.key.remoteJid !== from) return;
+      const answer = getText(m).toLowerCase().replace(/[^a-z]/g, "");
+      if (!chosen.includes(answer) || state.found.has(answer)) return;
+      const player = senderOf(m, from);
+      const who = player.split("@")[0];
+      state.found.add(answer);
+      state.scores[who] = (state.scores[who] || 0) + 1;
+      const remaining = chosen.length - state.found.size;
+      if (!remaining) {
+        const ranking = Object.entries(state.scores).sort((a,b) => b[1]-a[1]).map(([id,score],i) => `${i+1}. @${id} — ${score} point(s)`).join("\n");
+        endGame(Prince, from);
+        return send(`🏆 *WORD GRID COMPLETED!*\nAll 10 words have been found.\n\n${ranking}`, Object.keys(state.scores).map(id => id + "@s.whatsapp.net"));
+      }
+      return send(`✅ @${who} found *${answer.toUpperCase()}*! (+1 point)\n⭐ *${remaining} words left*\n🏅 Score: *${state.scores[who]}*`, [player]);
+    } catch (error) {
+      console.error("Word Grid error:", error);
+    }
+  };
+  state.timeout = setTimeout(() => {
+    if (!games.has(from)) return;
+    const missing = chosen.filter(w => !state.found.has(w)).map(w => w.toUpperCase()).join(", ");
+    endGame(Prince, from);
+    send(`⌛ *WORD GRID TIME UP!*\nWords found: *${state.found.size}/10*\nMissing: ${missing}`);
+  }, 5 * 60 * 1000);
+  Prince.ev.on("messages.upsert", state.handler);
+});
