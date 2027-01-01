@@ -1664,7 +1664,6 @@ gmd({
         path.push({ r: rr, c: cc });
       }
       placements.set(word, path);
-      chosen.push(word);
       placed = true;
     }
   }
