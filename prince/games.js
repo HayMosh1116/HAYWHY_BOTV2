@@ -1597,7 +1597,7 @@ gmd(
   },
   async (from, Prince, conText) => {
     const prefix = conText.botPrefix || ".";
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1350" viewBox="0 0 1080 1350">
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="2160" height="2700" viewBox="0 0 1080 1350">
     <defs><linearGradient id="bg" x2="1" y2="1"><stop stop-color="#08051a"/><stop offset=".55" stop-color="#160b38"/><stop offset="1" stop-color="#050817"/></linearGradient><linearGradient id="p"><stop stop-color="#a855f7"/><stop offset="1" stop-color="#581c87"/></linearGradient><linearGradient id="c"><stop stop-color="#22d3ee"/><stop offset="1" stop-color="#8b5cf6"/></linearGradient></defs>
     <rect width="1080" height="1350" fill="url(#bg)"/><circle cx="940" cy="90" r="240" fill="#7e22ce" opacity=".18"/><circle cx="60" cy="900" r="260" fill="#6d28d9" opacity=".13"/>
     <text x="540" y="85" text-anchor="middle" fill="#e9d5ff" font-family="Arial" font-size="28" letter-spacing="8">H A Y W H Y  •  T E C H</text>
@@ -1633,9 +1633,14 @@ gmd({
 }, async (from, Prince, c) => {
   if (games.has(from)) return c.reply("⚠️ A game is already running in this chat. Type *.endgame* to stop it.");
 
-  const SIZE = 8;
-  const WORDS = ["bag", "box", "dog", "beg", "game", "word", "grid", "book", "star", "apple", "train", "light", "stone", "dream", "plant", "river", "heart", "water", "music", "queen", "brave", "cloud", "smile", "chair", "bread", "green", "phone", "house", "magic", "tiger"];
-  const chosen = [];
+  // 12x12 gives enough room for the hard words (up to 10 letters).
+  const SIZE = 12;
+  const NORMAL_WORDS = ["apple", "train", "light", "stone", "dream", "plant", "river", "heart", "water", "music", "queen", "brave", "cloud", "smile", "chair", "bread", "green", "phone", "house", "magic", "tiger", "lemon", "beach", "flame", "grape", "storm", "crown", "dance", "world", "night"];
+  const HARD_WORDS = ["elephant", "computer", "javascript", "butterfly", "mountain", "knowledge", "adventure", "chocolate", "telephone", "beautiful", "discovery", "education", "fantastic", "treasure", "champion", "calendar", "hospital", "keyboard", "sunshine", "triangle", "universe", "building", "football", "language", "airplane"];
+  const chosen = [
+    ...NORMAL_WORDS.slice().sort(() => Math.random() - 0.5).slice(0, 5),
+    ...HARD_WORDS.slice().sort(() => Math.random() - 0.5).slice(0, 5),
+  ].sort(() => Math.random() - 0.5);
   const placements = new Map();
   const grid = Array.from({ length: SIZE }, () => Array(SIZE).fill(""));
   const dirs = [[0,1],[1,0],[0,-1],[-1,0],[1,1],[1,-1],[-1,1],[-1,-1]];
@@ -1694,27 +1699,31 @@ gmd({
     state.phase = "playing";
 
     const renderBoard = async () => {
+      // Render at 2x pixel density so WhatsApp previews stay sharp.
       const cells = grid.map((row, r) => row.map((letter, col) =>
-        '<rect x="' + (20+col*85) + '" y="' + (20+r*85) + '" width="82" height="82" rx="5" fill="#1f2937" stroke="#64748b" stroke-width="2"/><text x="' + (61+col*85) + '" y="' + (75+r*85) + '" text-anchor="middle" font-family="Arial" font-size="39" font-weight="bold" fill="#f8fafc">' + letter + '</text>'
+        '<rect x="' + (22+col*56) + '" y="' + (22+r*56) + '" width="53" height="53" rx="5" fill="#1f2937" stroke="#64748b" stroke-width="1.5"/><text x="' + (48+col*56) + '" y="' + (60+r*56) + '" text-anchor="middle" font-family="Arial,sans-serif" font-size="29" font-weight="bold" fill="#f8fafc">' + letter + '</text>'
       ).join("")).join("");
       const strikes = [...state.found].map((word) => {
         const path = placements.get(word) || [];
         if (path.length < 2) return "";
         const first = path[0], last = path[path.length - 1];
-        const x1 = 61 + first.c * 85, y1 = 61 + first.r * 85;
-        const x2 = 61 + last.c * 85, y2 = 61 + last.r * 85;
-        return '<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" stroke="#fb7185" stroke-width="7" stroke-linecap="round" opacity="0.95"/>';
+        const x1 = 48 + first.c * 56, y1 = 48 + first.r * 56;
+        const x2 = 48 + last.c * 56, y2 = 48 + last.r * 56;
+        return '<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" stroke="#fb7185" stroke-width="4" stroke-linecap="round" opacity="0.95"/>';
       }).join("");
       const dash = chosen.map((word, i) => {
         const found = state.found.has(word);
-        const label = found ? "✓ " + word.toUpperCase() : word[0].toUpperCase() + " _".repeat(word.length - 1);
-        const x = 42 + (i % 2) * 330, y = 760 + Math.floor(i / 2) * 42;
-        return '<text x="' + x + '" y="' + y + '" font-family="Arial" font-size="25" font-weight="bold" fill="' + (found ? "#86efac" : "#cbd5e1") + '"' + (found ? ' text-decoration="line-through"' : "") + '>' + label + '</text>';
+        const tier = i < 5 ? "N" : "H";
+        const label = (found ? "✓ " + word.toUpperCase() : word[0].toUpperCase() + " " + "_ ".repeat(word.length - 1).trim()) + " [" + tier + "]";
+        const x = 30 + (i % 2) * 345, y = 820 + Math.floor(i / 2) * 34;
+        return '<text x="' + x + '" y="' + y + '" font-family="Arial,sans-serif" font-size="21" font-weight="bold" fill="' + (found ? "#86efac" : "#cbd5e1") + '"' + (found ? ' text-decoration="line-through"' : "") + '>' + label + '</text>';
       }).join("");
-      const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1000" viewBox="0 0 720 1000"><rect width="720" height="1000" rx="24" fill="#111827"/>' +
-        '<text x="360" y="700" text-anchor="middle" font-family="Arial" font-size="30" font-weight="bold" fill="#f8fafc">WORD GRID DASHBOARD</text>' +
-        '<text x="360" y="735" text-anchor="middle" font-family="Arial" font-size="22" fill="#cbd5e1">' + state.found.size + '/10 WORDS FOUND • ' + (chosen.length-state.found.size) + ' LEFT</text>' + cells + strikes + dash + '</svg>';
-      return sharp(Buffer.from(svg)).png().toBuffer();
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="2000" viewBox="0 0 720 1000"><rect width="720" height="1000" rx="24" fill="#111827"/>' +
+        '<text x="360" y="735" text-anchor="middle" font-family="Arial,sans-serif" font-size="28" font-weight="bold" fill="#f8fafc">WORD GRID DASHBOARD</text>' +
+        '<text x="360" y="775" text-anchor="middle" font-family="Arial,sans-serif" font-size="20" fill="#cbd5e1">' + state.found.size + '/' + chosen.length + ' WORDS FOUND • ' + (chosen.length-state.found.size) + ' LEFT</text>' +
+        '<text x="30" y="805" font-family="Arial,sans-serif" font-size="15" font-weight="bold" fill="#86efac">N = NORMAL (1–5)</text><text x="365" y="805" font-family="Arial,sans-serif" font-size="15" font-weight="bold" fill="#fbbf24">H = HARD (6–10)</text>' +
+        cells + strikes + dash + '</svg>';
+      return sharp(Buffer.from(svg)).png({ compressionLevel: 9 }).toBuffer();
     };
     const postBoard = async (caption) => {
       const image = await renderBoard();
