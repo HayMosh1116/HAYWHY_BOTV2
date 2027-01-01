@@ -1616,12 +1616,10 @@ gmd(
       const poster = await sharp(Buffer.from(svg))
         .png({ compressionLevel: 9, adaptiveFiltering: true })
         .toBuffer();
-      // Send as a PNG document to prevent WhatsApp image compression blur.
+      // Send as a normal image so it displays directly in the chat.
       await Prince.sendMessage(from, {
-        document: poster,
-        mimetype: "image/png",
-        fileName: "HAYWHY-GAME-ZONE.png",
-        caption: "🎮 *HAYWHY GAME ZONE*\\nOpen the PNG for the clearest quality."
+        image: poster,
+        caption: "🎮 *HAYWHY GAME ZONE*"
       }, { quoted: conText.mek });
     } catch (error) {
       console.error("Games poster error:", error);
@@ -1720,7 +1718,7 @@ gmd({
       const dash = chosen.map((word, i) => {
         const found = state.found.has(word);
         const tier = i < 5 ? "N" : "H";
-        const label = (found ? "✓ " + word.toUpperCase() : word[0].toUpperCase() + " " + "_ ".repeat(word.length - 1).trim()) + " [" + tier + "]";
+        const label = (found ? "✓ " + word.toUpperCase() : word[0].toUpperCase() + " " + Array(word.length - 1).fill("＿").join(" ")) + " [" + tier + "]";
         const x = 30 + (i % 2) * 345, y = 820 + Math.floor(i / 2) * 34;
         return '<text x="' + x + '" y="' + y + '" font-family="Arial,sans-serif" font-size="21" font-weight="bold" fill="' + (found ? "#86efac" : "#cbd5e1") + '"' + (found ? ' text-decoration="line-through"' : "") + '>' + label + '</text>';
       }).join("");
@@ -1733,11 +1731,9 @@ gmd({
     };
     const postBoard = async (caption) => {
       const image = await renderBoard();
-      // PNG document preserves the sharp letters and strike-throughs.
+      // Display the board inline in the chat as a normal image.
       await Prince.sendMessage(from, {
-        document: image,
-        mimetype: "image/png",
-        fileName: "HAYWHY-WORD-GRID.png",
+        image,
         caption
       }, { quoted: c.mek });
     };
