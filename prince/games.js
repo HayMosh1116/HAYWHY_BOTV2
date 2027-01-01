@@ -1636,6 +1636,7 @@ gmd({
   const SIZE = 8;
   const WORDS = ["bag", "box", "dog", "beg", "game", "word", "grid", "book", "star", "apple", "train", "light", "stone", "dream", "plant", "river", "heart", "water", "music", "queen", "brave", "cloud", "smile", "chair", "bread", "green", "phone", "house", "magic", "tiger"];
   const chosen = [];
+  const placements = new Map();
   const grid = Array.from({ length: SIZE }, () => Array(SIZE).fill(""));
   const dirs = [[0,1],[1,0],[0,-1],[-1,0],[1,1],[1,-1],[-1,1],[-1,-1]];
   for (const word of WORDS.slice().sort(() => Math.random() - 0.5)) {
@@ -1652,7 +1653,13 @@ gmd({
         if (cell && cell !== word[i].toUpperCase()) { fits = false; break; }
       }
       if (!fits) continue;
-      for (let i = 0; i < word.length; i++) grid[r + dr * i][col + dc * i] = word[i].toUpperCase();
+      const path = [];
+      for (let i = 0; i < word.length; i++) {
+        const rr = r + dr * i, cc = col + dc * i;
+        grid[rr][cc] = word[i].toUpperCase();
+        path.push({ r: rr, c: cc });
+      }
+      placements.set(word, path);
       chosen.push(word);
       placed = true;
     }
@@ -1690,6 +1697,14 @@ gmd({
       const cells = grid.map((row, r) => row.map((letter, col) =>
         '<rect x="' + (20+col*85) + '" y="' + (20+r*85) + '" width="82" height="82" rx="5" fill="#1f2937" stroke="#64748b" stroke-width="2"/><text x="' + (61+col*85) + '" y="' + (75+r*85) + '" text-anchor="middle" font-family="Arial" font-size="39" font-weight="bold" fill="#f8fafc">' + letter + '</text>'
       ).join("")).join("");
+      const strikes = [...state.found].map((word) => {
+        const path = placements.get(word) || [];
+        if (path.length < 2) return "";
+        const first = path[0], last = path[path.length - 1];
+        const x1 = 61 + first.c * 85, y1 = 61 + first.r * 85;
+        const x2 = 61 + last.c * 85, y2 = 61 + last.r * 85;
+        return '<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" stroke="#fb7185" stroke-width="7" stroke-linecap="round" opacity="0.95"/>';
+      }).join("");
       const dash = chosen.map((word, i) => {
         const found = state.found.has(word);
         const label = found ? "✓ " + word.toUpperCase() : word[0].toUpperCase() + " _".repeat(word.length - 1);
@@ -1698,7 +1713,7 @@ gmd({
       }).join("");
       const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1000" viewBox="0 0 720 1000"><rect width="720" height="1000" rx="24" fill="#111827"/>' +
         '<text x="360" y="700" text-anchor="middle" font-family="Arial" font-size="30" font-weight="bold" fill="#f8fafc">WORD GRID DASHBOARD</text>' +
-        '<text x="360" y="735" text-anchor="middle" font-family="Arial" font-size="22" fill="#cbd5e1">' + state.found.size + '/10 WORDS FOUND • ' + (10-state.found.size) + ' LEFT</text>' + cells + dash + '</svg>';
+        '<text x="360" y="735" text-anchor="middle" font-family="Arial" font-size="22" fill="#cbd5e1">' + state.found.size + '/10 WORDS FOUND • ' + (chosen.length-state.found.size) + ' LEFT</text>' + cells + strikes + dash + '</svg>';
       return sharp(Buffer.from(svg)).png().toBuffer();
     };
     const postBoard = async (caption) => {
@@ -1724,12 +1739,16 @@ gmd({
         const remaining = chosen.length - state.found.size;
         if (!remaining) {
           const sortedScores = Object.entries(state.scores).sort((a,b) => b[1]-a[1]);
-          const ranking = sortedScores.map(([id,score],i) => (i+1) + ". @" + id + " — " + score + " point(s)").join("\n");
-          const topScore = sortedScores[0]?.[1] || 0;
+          const ranking = sortedScores.length
+            ? sortedScores.map(([id,score],i) => (i+1) + ". @" + id + " — " + score + " point(s)").join("\n")
+            : "_No scores recorded._";
+          const topScore = sortedScores[0]?.[1] ?? 0;
           const winners = sortedScores.filter(([, score]) => score === topScore);
-          const winnerText = winners.length > 1
-            ? "🤝 *It's a draw!*\nTop players: " + winners.map(([id]) => "@" + id).join(", ") + " — " + topScore + " points."
-            : "👑 *Winner: @" + winners[0][0] + "* with " + topScore + " point(s)!";
+          const winnerText = !sortedScores.length
+            ? "No winner — nobody scored."
+            : winners.length > 1
+              ? "🤝 *It's a draw!*\nTop players: " + winners.map(([id]) => "@" + id).join(", ") + " — " + topScore + " points."
+              : "👑 *WINNER: @" + winners[0][0] + "* with " + topScore + " point(s)!";
           const image = await renderBoard();
           endGame(Prince, from);
           return Prince.sendMessage(from, {
@@ -1738,7 +1757,9 @@ gmd({
             mentions: Object.keys(state.scores).map(id => id + "@s.whatsapp.net")
           }, { quoted: c.mek });
         }
-        await postBoard("✅ @" + who + " found *" + answer.toUpperCase() + "*! (+" + pointsEarned + " point" + (pointsEarned === 1 ? "" : "s") + ")" + (isCheatPlayer ? " ⚡ *HAYWHY boost active*" : "") + "\n⭐ *" + remaining + " words left*");
+        const liveScores = Object.entries(state.scores).sort((a,b) => b[1]-a[1])
+          .map(([id, score], i) => (i + 1) + ". @" + id + " — " + score + " pt(s)").join("\n");
+        await postBoard("✅ @" + who + " found *" + answer.toUpperCase() + "*! (+" + pointsEarned + " point" + (pointsEarned === 1 ? "" : "s") + ")" + (isCheatPlayer ? " ⚡ *HAYWHY boost active*" : "") + "\n⭐ *" + remaining + " words left*\n\n🏅 *LIVE SCORES*\n" + liveScores);
       } catch (error) {
         console.error("Word Grid error:", error);
       }
@@ -1747,9 +1768,24 @@ gmd({
     state.timeout = setTimeout(async () => {
       if (!games.has(from)) return;
       const missing = chosen.filter(w => !state.found.has(w)).map(w => w.toUpperCase()).join(", ");
+      const sortedScores = Object.entries(state.scores).sort((a,b) => b[1]-a[1]);
+      const ranking = sortedScores.length
+        ? sortedScores.map(([id, score], i) => (i + 1) + ". @" + id + " — " + score + " point(s)").join("\n")
+        : "_No scores recorded._";
+      const topScore = sortedScores[0]?.[1] ?? 0;
+      const winners = sortedScores.filter(([, score]) => score === topScore);
+      const winnerText = !sortedScores.length
+        ? "No winner — nobody scored."
+        : winners.length > 1
+          ? "🤝 *It's a draw!* Top players: " + winners.map(([id]) => "@" + id).join(", ") + " — " + topScore + " points."
+          : "👑 *WINNER: @" + winners[0][0] + "* with " + topScore + " point(s)!";
       const image = await renderBoard();
       endGame(Prince, from);
-      await Prince.sendMessage(from, { image, caption: "⌛ *WORD GRID TIME UP!*\nWords found: *" + state.found.size + "/10*\nUnfound words: " + missing }, { quoted: c.mek });
+      await Prince.sendMessage(from, {
+        image,
+        caption: "⌛ *WORD GRID TIME UP!*\nWords found: *" + state.found.size + "/" + chosen.length + "*\nUnfound words: " + (missing || "None") + "\n\n" + winnerText + "\n\n🏅 *FINAL SCORES*\n" + ranking,
+        mentions: Object.keys(state.scores).map(id => id + "@s.whatsapp.net")
+      }, { quoted: c.mek });
     }, 5 * 60 * 1000);
   }, 30 * 1000);
 });
