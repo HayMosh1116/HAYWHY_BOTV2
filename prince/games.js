@@ -1613,8 +1613,16 @@ gmd(
     <g fill="#d8b4fe" font-family="Arial" font-size="22" font-weight="bold"><text x="90" y="1145">${prefix}rps / ${prefix}tictactoe / ${prefix}connect4</text><text x="565" y="1145">${prefix}blackjack / ${prefix}wyr / ${prefix}truth</text></g>
     <text x="540" y="1235" text-anchor="middle" fill="white" font-family="Arial" font-size="36" font-weight="bold">TYPE A COMMAND. LET THE GAMES BEGIN!</text><text x="540" y="1290" text-anchor="middle" fill="#d8b4fe" font-family="Arial" font-size="25">Group games • Solo games • Friendly competition</text><rect x="300" y="1310" width="480" height="6" rx="3" fill="#a855f7"/></svg>`;
     try {
-      const poster = await sharp(Buffer.from(svg)).png().toBuffer();
-      await Prince.sendMessage(from, { image: poster, caption: "🎮 *HAYWHY GAME ZONE*\\nChoose a game from the poster and send its command!" }, { quoted: conText.mek });
+      const poster = await sharp(Buffer.from(svg))
+        .png({ compressionLevel: 9, adaptiveFiltering: true })
+        .toBuffer();
+      // Send as a PNG document to prevent WhatsApp image compression blur.
+      await Prince.sendMessage(from, {
+        document: poster,
+        mimetype: "image/png",
+        fileName: "HAYWHY-GAME-ZONE.png",
+        caption: "🎮 *HAYWHY GAME ZONE*\\nOpen the PNG for the clearest quality."
+      }, { quoted: conText.mek });
     } catch (error) {
       console.error("Games poster error:", error);
       return conText.reply("❌ Couldn't create the games poster. Check Sharp installation.");
@@ -1725,7 +1733,13 @@ gmd({
     };
     const postBoard = async (caption) => {
       const image = await renderBoard();
-      await Prince.sendMessage(from, { image, caption }, { quoted: c.mek });
+      // PNG document preserves the sharp letters and strike-throughs.
+      await Prince.sendMessage(from, {
+        document: image,
+        mimetype: "image/png",
+        fileName: "HAYWHY-WORD-GRID.png",
+        caption
+      }, { quoted: c.mek });
     };
 
     await postBoard("🎮 *WORD GRID IS LIVE!*\n━━━━━━━━━━━━━━━━━━━━\nFind 10 hidden words in the 12×12 board. They can run horizontally, vertically or diagonally, forwards or backwards.\n\n🟢 *1–5: NORMAL* (5 letters or fewer)\n🟠 *6–10: HARD* (6–10 letters)\n\nType a word to claim it. Only players who typed *JOIN* can score.\n⭐ *10 words left*");
