@@ -1718,7 +1718,7 @@ gmd({
       const dash = chosen.map((word, i) => {
         const found = state.found.has(word);
         const tier = i < 5 ? "N" : "H";
-        const label = (found ? "✓ " + word.toUpperCase() : word[0].toUpperCase() + " " + Array(word.length - 1).fill("＿").join(" ")) + " [" + tier + "]";
+        const label = (found ? "✓ " + word.toUpperCase() : word[0].toUpperCase() + " " + Array(word.length - 1).fill("_").join(" ")) + " [" + tier + "]";
         const x = 30 + (i % 2) * 345, y = 820 + Math.floor(i / 2) * 34;
         return '<text x="' + x + '" y="' + y + '" font-family="Arial,sans-serif" font-size="21" font-weight="bold" fill="' + (found ? "#86efac" : "#cbd5e1") + '"' + (found ? ' text-decoration="line-through"' : "") + '>' + label + '</text>';
       }).join("");
