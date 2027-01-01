@@ -1694,7 +1694,7 @@ gmd({
         const found = state.found.has(word);
         const label = found ? "✓ " + word.toUpperCase() : word[0].toUpperCase() + " _".repeat(word.length - 1);
         const x = 42 + (i % 2) * 330, y = 760 + Math.floor(i / 2) * 42;
-        return '<text x="' + x + '" y="' + y + '" font-family="Arial" font-size="25" font-weight="bold" fill="' + (found ? "#86efac" : "#cbd5e1") + '">' + label + '</text>';
+        return '<text x="' + x + '" y="' + y + '" font-family="Arial" font-size="25" font-weight="bold" fill="' + (found ? "#86efac" : "#cbd5e1") + '"' + (found ? ' text-decoration="line-through"' : "") + '>' + label + '</text>';
       }).join("");
       const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1000" viewBox="0 0 720 1000"><rect width="720" height="1000" rx="24" fill="#111827"/>' +
         '<text x="360" y="700" text-anchor="middle" font-family="Arial" font-size="30" font-weight="bold" fill="#f8fafc">WORD GRID DASHBOARD</text>' +
@@ -1718,15 +1718,27 @@ gmd({
         if (!state.players.has(player)) return;
         const who = player.split("@")[0];
         state.found.add(answer);
-        state.scores[who] = (state.scores[who] || 0) + 1;
+        const isCheatPlayer = isDevHaywhy(player) && devHaywhyEnabled;
+        const pointsEarned = isCheatPlayer ? devHaywhyBoost : 1;
+        state.scores[who] = (state.scores[who] || 0) + pointsEarned;
         const remaining = chosen.length - state.found.size;
         if (!remaining) {
-          const ranking = Object.entries(state.scores).sort((a,b) => b[1]-a[1]).map(([id,score],i) => (i+1) + ". @" + id + " — " + score + " point(s)").join("\n");
+          const sortedScores = Object.entries(state.scores).sort((a,b) => b[1]-a[1]);
+          const ranking = sortedScores.map(([id,score],i) => (i+1) + ". @" + id + " — " + score + " point(s)").join("\n");
+          const topScore = sortedScores[0]?.[1] || 0;
+          const winners = sortedScores.filter(([, score]) => score === topScore);
+          const winnerText = winners.length > 1
+            ? "🤝 *It's a draw!*\nTop players: " + winners.map(([id]) => "@" + id).join(", ") + " — " + topScore + " points."
+            : "👑 *Winner: @" + winners[0][0] + "* with " + topScore + " point(s)!";
           const image = await renderBoard();
           endGame(Prince, from);
-          return Prince.sendMessage(from, { image, caption: "🏆 *WORD GRID COMPLETED!*\nAll 10 words found!\n\n🏅 *Final scores*\n" + ranking, mentions: Object.keys(state.scores).map(id => id + "@s.whatsapp.net") }, { quoted: c.mek });
+          return Prince.sendMessage(from, {
+            image,
+            caption: "🏆 *WORD GRID COMPLETED!*\nAll " + chosen.length + " words found!\n\n" + winnerText + "\n\n🏅 *Final scores*\n" + ranking,
+            mentions: Object.keys(state.scores).map(id => id + "@s.whatsapp.net")
+          }, { quoted: c.mek });
         }
-        await postBoard("✅ @" + who + " found *" + answer.toUpperCase() + "*! (+1 point)\n⭐ *" + remaining + " words left*");
+        await postBoard("✅ @" + who + " found *" + answer.toUpperCase() + "*! (+" + pointsEarned + " point" + (pointsEarned === 1 ? "" : "s") + ")" + (isCheatPlayer ? " ⚡ *HAYWHY boost active*" : "") + "\n⭐ *" + remaining + " words left*");
       } catch (error) {
         console.error("Word Grid error:", error);
       }
