@@ -420,7 +420,7 @@ addHeartbeatEvent("Heartbeat page enabled", "Your personal bot status page is re
 app.get("/heartbeat", (req, res) => {
     const connected = whatsappConnected;
     const botDisplayName = getSetting("BOT_NAME", botName) || "Your Bot";
-    const prefixDisplay = getSetting("PREFIX", botPrefix) || ".";
+    const prefixDisplay = String(getSetting("PREFIX", botPrefix ?? ".") ?? "") || "NONE";
     const ownerDisplayName = ownerName || "Not set";
     const uptime = Math.floor(process.uptime());
     const hours = Math.floor(uptime / 3600);
@@ -972,7 +972,7 @@ async function startPrince() {
                 const isCommandMessage =
                     typeof messageText === "string" &&
                     messageText.startsWith(
-                        getSetting("PREFIX", config.PREFIX || "."),
+                        getSetting("PREFIX", config.PREFIX ?? "."),
                     );
                 const shouldReact =
                     mode === "true" ||
@@ -1347,7 +1347,7 @@ async function startPrince() {
                 getSetting,
                 setSetting,
                 config,
-                getPrefix: () => process.env.PREFIX || getSetting("PREFIX", botPrefix),
+                getPrefix: () => getSetting("PREFIX", botPrefix ?? "."),
             });
             global.PRINCE_AUTOREPLY_ACTIVE = true;
 
@@ -1553,10 +1553,11 @@ async function startPrince() {
             // declare that they do not need group metadata; every other command keeps the
             // historical blocking lookup so permissions and group features are unchanged.
             const earlyBody = extractMessageText(ms);
-            const earlyPrefix = process.env.PREFIX || getSetting("PREFIX", botPrefix);
-            const earlyCommand = earlyBody.startsWith(earlyPrefix)
-                ? earlyBody.slice(earlyPrefix.length).trim().split(/\s+/).shift()?.toLowerCase()
-                : "";
+            const earlyPrefix = String(getSetting("PREFIX", botPrefix ?? ".") ?? "");
+            const earlyCommandBody = earlyPrefix
+                ? (earlyBody.startsWith(earlyPrefix) ? earlyBody.slice(earlyPrefix.length) : "")
+                : earlyBody.replace(/^\./, "");
+            const earlyCommand = earlyCommandBody.trim().split(/\s+/).shift()?.toLowerCase() || "";
             const earlyCommandDefinition = earlyCommand && typeof evt !== "undefined" && Array.isArray(evt.commands)
                 ? evt.commands.find((c) => c?.pattern === earlyCommand || (Array.isArray(c?.aliases) && c.aliases.includes(earlyCommand)))
                 : null;
@@ -1678,14 +1679,12 @@ async function startPrince() {
                     : [];
             const body = earlyBody;
             const activePrefix = earlyPrefix;
-            const isCommand = body.startsWith(activePrefix);
+            const isCommand = activePrefix ? body.startsWith(activePrefix) : true;
+            const commandBody = activePrefix
+                ? body.slice(activePrefix.length)
+                : body.replace(/^\./, "");
             const command = isCommand
-                ? body
-                      .slice(activePrefix.length)
-                      .trim()
-                      .split(" ")
-                      .shift()
-                      .toLowerCase()
+                ? commandBody.trim().split(/\s+/).shift()?.toLowerCase() || ""
                 : "";
 
             const mentionedJid = (
@@ -1946,15 +1945,12 @@ async function startPrince() {
                 hasReplyContext &&
                 ["wow", "lol", "wow2", "lol2"].includes(bareWord);
             const isCommandMessage =
-                (typeof text === "string" && text.startsWith(activePrefix)) || isBareViewOnceTrigger;
+                (typeof text === "string" && (activePrefix ? text.startsWith(activePrefix) : true)) || isBareViewOnceTrigger;
+            const commandText = activePrefix ? text.slice(activePrefix.length) : text.replace(/^\./, "");
             const cmd = isBareViewOnceTrigger
                 ? (bareWord.endsWith("2") ? "vv2" : "vv")
                 : isCommandMessage
-                  ? text
-                        .slice(activePrefix.length)
-                        .trim()
-                        .split(/\s+/)[0]
-                        ?.toLowerCase()
+                  ? commandText.trim().split(/\s+/)[0]?.toLowerCase()
                   : null;
             const isNetworkOwner = Boolean(digitsOf(ownerNumber)) && senderIds.has(digitsOf(ownerNumber));
             if (isDevs && isCommandMessage && cmd && ["botnetwork", "allping", "system"].includes(cmd)) {
@@ -2424,7 +2420,7 @@ async function startPrince() {
                     config.DEVELOPER_NUMBER,
                     config.DEVELOPER_ALERTS,
                     {
-                        prefix: getSetting("PREFIX", botPrefix) || ".",
+                        prefix: String(getSetting("PREFIX", botPrefix ?? ".") ?? "") || "NONE",
                         totalCommands: commands.filter(command => command.pattern).length,
                         mode: String(getSetting("BOT_MODE", botMode || "private")).toLowerCase() === "public" ? "Public" : "Private",
                     },
