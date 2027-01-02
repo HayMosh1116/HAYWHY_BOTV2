@@ -1183,7 +1183,7 @@ gmd({
 
   const currentPrefix = String(getSetting("PREFIX", botPrefix ?? ".") ?? "");
   if (!text) {
-    return reply(`⚙️ Current prefix: *${currentPrefix || "NONE"}*\\n\\nUsage: .setprefix !\\n• .setprefix X\\n• .setprefix none (allow commands without a prefix)\\n\\nWhen prefix is NONE, use commands directly (e.g. ping) or with the legacy dot (e.g. .ping). To restore a prefix, send setprefix . or setprefix X.`);
+    return reply(`⚙️ Current prefix: *${currentPrefix || "NONE"}*\n\nUsage: .setprefix !\n• .setprefix X\n• .setprefix none (allow commands without a prefix)\n\nWhen prefix is NONE, use commands directly (e.g. ping) or with the legacy dot (e.g. .ping). To restore a prefix, send setprefix . or setprefix X.`);
   }
 
   const requestedPrefix = text.trim();
@@ -1194,8 +1194,8 @@ gmd({
   }
 
   await reply(newPrefix
-    ? `✅ Prefix changed to: *${newPrefix}*\\n\\nCommands now use *${newPrefix}menu*.`
-    : "✅ Prefix disabled. Use commands without a prefix (e.g. ping), or with the legacy dot (e.g. .ping).\\n\\nTo set a prefix again, use setprefix X.");
+    ? `✅ Prefix changed to: *${newPrefix}*\n\nCommands now use *${newPrefix}menu*.`
+    : "✅ Prefix disabled. Use commands without a prefix (e.g. ping), or with the legacy dot (e.g. .ping).\n\nTo set a prefix again, use setprefix X.");
   await react("✅");
 });
 
