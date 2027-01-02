@@ -1556,7 +1556,7 @@ async function startPrince() {
             const earlyPrefix = String(getSetting("PREFIX", botPrefix ?? ".") ?? "");
             const earlyCommandBody = earlyPrefix
                 ? (earlyBody.startsWith(earlyPrefix) ? earlyBody.slice(earlyPrefix.length) : "")
-                : earlyBody.replace(/^\./, "");
+                : "";
             const earlyCommand = earlyCommandBody.trim().split(/\s+/).shift()?.toLowerCase() || "";
             const earlyCommandDefinition = earlyCommand && typeof evt !== "undefined" && Array.isArray(evt.commands)
                 ? evt.commands.find((c) => c?.pattern === earlyCommand || (Array.isArray(c?.aliases) && c.aliases.includes(earlyCommand)))
@@ -1946,7 +1946,7 @@ async function startPrince() {
                 ["wow", "lol", "wow2", "lol2"].includes(bareWord);
             const isCommandMessage =
                 (typeof text === "string" && (activePrefix ? text.startsWith(activePrefix) : true)) || isBareViewOnceTrigger;
-            const commandText = activePrefix ? text.slice(activePrefix.length) : text.replace(/^\./, "");
+            const commandText = activePrefix ? text.slice(activePrefix.length) : text;
             const cmd = isBareViewOnceTrigger
                 ? (bareWord.endsWith("2") ? "vv2" : "vv")
                 : isCommandMessage
